@@ -18,7 +18,7 @@ pub mod ui;
 use leptos::prelude::*;
 use leptos_meta::{Title, provide_meta_context};
 use leptos_router::components::{ParentRoute, Redirect, Route, Router, Routes};
-use leptos_router::{SsrMode, path};
+use leptos_router::{Lazy, SsrMode, path};
 
 pub use shell::shell;
 
@@ -32,15 +32,15 @@ pub fn App() -> impl IntoView {
                 <Route path=path!("/") view=main_view::MainView ssr=SsrMode::Async />
                 <Route path=path!("/app") view=|| view! { <Redirect path="/" /> } ssr=SsrMode::Async />
                 <Route path=path!("/login") view=login::Login ssr=SsrMode::Async />
-                <ParentRoute path=path!("/admin") view=admin::AdminLayout ssr=SsrMode::Async>
-                    <Route path=path!("") view=admin::users::Users />
-                    <Route path=path!("users") view=admin::users::Users />
-                    <Route path=path!("users/:id") view=admin::users::UserDetail />
-                    <Route path=path!("roles") view=admin::roles::Roles />
-                    <Route path=path!("duplicates") view=admin::duplicates::Duplicates />
-                    <Route path=path!("gateways") view=admin::gateways::Gateways />
-                    <Route path=path!("versions") view=admin::versions::Versions />
-                    <Route path=path!("audit") view=admin::audit::Audit />
+                <ParentRoute path=path!("/admin") view={Lazy::<admin::LayoutPage>::new()} ssr=SsrMode::Async>
+                    <Route path=path!("") view={Lazy::<admin::UsersPage>::new()} />
+                    <Route path=path!("users") view={Lazy::<admin::UsersPage>::new()} />
+                    <Route path=path!("users/:id") view={Lazy::<admin::UserPage>::new()} />
+                    <Route path=path!("roles") view={Lazy::<admin::RolesPage>::new()} />
+                    <Route path=path!("duplicates") view={Lazy::<admin::DuplicatesPage>::new()} />
+                    <Route path=path!("gateways") view={Lazy::<admin::GatewaysPage>::new()} />
+                    <Route path=path!("versions") view={Lazy::<admin::VersionsPage>::new()} />
+                    <Route path=path!("audit") view={Lazy::<admin::AuditPage>::new()} />
                 </ParentRoute>
             </Routes>
         </Router>
@@ -68,5 +68,6 @@ fn NotFound() -> impl IntoView {
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
     console_error_panic_hook::set_once();
-    leptos::mount::hydrate_body(App);
+    // Lazy admin routes can only hydrate asynchronously
+    leptos::mount::hydrate_lazy(App);
 }

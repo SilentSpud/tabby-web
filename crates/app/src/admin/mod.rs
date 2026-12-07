@@ -9,9 +9,39 @@ pub mod versions;
 
 use leptos::prelude::*;
 use leptos_router::components::{A, Outlet};
+use leptos_router::{LazyRoute, lazy_route};
 
 use crate::api::{self, types::AdminUser};
 use crate::ui::{Fa, Icon};
+
+/// A page as its own WASM chunk under `cargo leptos --split`: visitors who never open the admin zone never
+/// download it. Pages fetch their own data, so `data()` has nothing to start.
+macro_rules! lazy_page {
+    ($route:ident, $page:path) => {
+        #[derive(Debug)]
+        pub struct $route;
+
+        #[lazy_route]
+        impl LazyRoute for $route {
+            fn data() -> Self {
+                $route
+            }
+
+            fn view(_this: Self) -> AnyView {
+                $page().into_any()
+            }
+        }
+    };
+}
+
+lazy_page!(LayoutPage, AdminLayout);
+lazy_page!(UsersPage, users::Users);
+lazy_page!(UserPage, users::UserDetail);
+lazy_page!(RolesPage, roles::Roles);
+lazy_page!(DuplicatesPage, duplicates::Duplicates);
+lazy_page!(GatewaysPage, gateways::Gateways);
+lazy_page!(VersionsPage, versions::Versions);
+lazy_page!(AuditPage, audit::Audit);
 
 /// The signed-in staff member, for views that differ for superusers.
 #[derive(Clone)]
