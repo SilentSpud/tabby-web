@@ -2,7 +2,7 @@
 // Tabby install, GitHub mocked) at three widths and writes a review page beside the Angular baselines. No pixel
 // threshold; a person signs off.
 //
-//   cargo leptos build && cd bridge && bun run test:look
+//   cd bridge && bun run build && bun run test:look    (builds the site itself, see e2e/server.ts)
 import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
@@ -166,7 +166,7 @@ table { border-collapse: collapse; } td { padding: .2rem .8rem; border-bottom: 1
 ul.diff li { margin: .25rem 0; max-width: 70rem; }
 </style></head><body>
 <h1>Look and feel: Leptos (real server) vs Angular baselines</h1>
-<p>Regenerate with <code>bun run test:look</code> in <code>bridge/</code> after <code>cargo leptos build</code>: it starts the real server on SQLite with a real Tabby install and GitHub mocked. No pixel threshold (plan §4.1): the maintainer signs off. Sync tokens are masked.</p>
+<p>Regenerate with <code>bun run test:look</code> in <code>bridge/</code> after <code>bun run build</code>: it builds the site and starts the real server on SQLite with a real Tabby install and GitHub mocked. No pixel threshold (plan §4.1): the maintainer signs off. Sync tokens are masked.</p>
 <h2>Token check</h2><table><tr><th>token</th><th>computed</th><th>expected</th></tr>${t}</table>
 ${problems.length ? `<h2>Console errors</h2><pre>${esc(problems.join('\n'))}</pre>` : '<p>No console errors, hydration warnings included.</p>'}
 <h2>Obvious differences</h2><ul class="diff">${DIFFS.map(d => `<li>${esc(d)}</li>`).join('')}</ul>
