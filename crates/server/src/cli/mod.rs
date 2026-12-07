@@ -55,6 +55,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 async fn serve(settings: Settings, migrate: bool) -> anyhow::Result<()> {
+    tabby_core::storage::Storage::from_url(&settings.app_dist_storage)?;
     let conn = db::connect(&settings.database_url).await.context("connecting to the database")?;
     if migrate {
         db::migrate(&conn).await.context("migrating the database")?;

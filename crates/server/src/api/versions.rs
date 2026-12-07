@@ -1,8 +1,21 @@
-//! /api/1/versions (storage area). PLACEHOLDER: filled in by its area's branch.
-use axum::Router;
+//! `/api/1/versions`: installed Tabby versions and their plugins.
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use http::{HeaderValue, header};
 
 use crate::AppState;
+use crate::error::ApiResult;
+
+async fn list(State(state): State<AppState>) -> ApiResult<Response> {
+    let versions = state.versions.list().await?;
+    let mut res = Json(versions.as_slice()).into_response();
+    // Django's `cache_page(60)` sent this too
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("max-age=60"));
+    Ok(res)
+}
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
+    Router::new().route("/api/1/versions", get(list))
 }

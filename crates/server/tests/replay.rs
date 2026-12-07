@@ -287,9 +287,10 @@ fn placeholder_regex(expected: &str) -> Regex {
         ("<bob-token>", BOB_TOKEN),
         ("<value>", ".+"),
     ] {
-        pattern = pattern.replace(placeholder, re);
+        // escape() turns `-` into `\-`, so match the placeholders as escaped
+        pattern = pattern.replace(&regex::escape(placeholder), re);
     }
-    let generic = Regex::new("<[a-z0-9-]+>").unwrap();
+    let generic = Regex::new(r"<[a-z0-9\\\-]+>").unwrap();
     Regex::new(&format!("^{}$", generic.replace_all(&pattern, "[^&]+"))).unwrap()
 }
 
