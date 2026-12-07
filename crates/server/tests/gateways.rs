@@ -222,6 +222,35 @@ async fn b4_insecure_escape_hatch_keeps_old_setups_working() {
 }
 
 #[tokio::test]
+async fn b13_silent_gateway_times_out_with_503() {
+    let expected = &fixture("B13")["expected"];
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let (port, _rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Hang).await;
+    let env = files(&clients, &pki);
+    let (router, _db) = app(&env, true, false, &[("localhost", port)]).await;
+    let started = Instant::now();
+    let (status, body) = choose(&router).await;
+    assert_eq!(status.as_u16(), expected["status"]);
+    assert_eq!(body["detail"], "No connection gateways available.");
+    assert!(started.elapsed().as_secs_f64() <= expected["max_seconds"].as_f64().unwrap(), "{:?}", started.elapsed());
+}
+
+#[tokio::test]
+async fn b13_a_silent_gateway_moves_on_to_the_next() {
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let (hung, _rx1) = gateway(&pki, &["localhost"], &clients, Behaviour::Hang).await;
+    let (good, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
+    // A closed port fails fast, whatever the shuffle puts first
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let env = files(&clients, &pki);
+    let (router, _db) = app(&env, true, false, &[("localhost", hung), ("localhost", closed), ("localhost", good)]).await;
+    let (status, body) = choose(&router).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["admin_port"], good);
+    assert_eq!(received(&mut rx).await.unwrap()["token"], body["auth_token"]);
+}
+
+#[tokio::test]
 async fn gateway_without_client_certificate_is_refused_by_the_gateway() {
     let (pki, clients, other) = (ca("gateway CA"), ca("client CA"), ca("another client CA"));
     let (port, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
