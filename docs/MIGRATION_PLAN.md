@@ -1,6 +1,9 @@
 # Migration plan: Rust backend + Leptos UI
 
-Status: draft, revision 4, 2026-12-07. Nothing here is implemented yet.
+Status: implemented, 2026-12-07. Phases 0–2 are on `feat/rust-backend`; Phase 3's code removal is on
+`chore/remove-django-angular`, to land one release after the cutover. What still needs a person is in
+`docs/USER_TESTING.md`. The sections below are the plan as decided; the release notes and `AGENTS.md` describe what
+shipped where the two differ.
 
 Revision 4: the open decisions are made (§8), and connection limits become a roles system (§3.9).
 
@@ -635,7 +638,7 @@ Branch `test/contract-fixtures`. The harness is `crates/server/tests/contract/` 
 - `social-core-rules.md` and `social-rows.json` record the uid and `extra_data` rules (§3.4).
 - Twelve screenshots of the Angular UI (desktop and mobile) in `crates/app/tests/fixtures/baseline/`.
 
-### Phase 1 — Rust backend serving the Angular UI (2–4 weeks)
+### Phase 1 — Rust backend serving the Angular UI (done)
 
 1. Workspace, `core` config loading (+ `DATABASE_URL` translation tests), logging, `server` skeleton: static
    files, `index.html` with `{{backendURL}}` filled in, `/terminal`, `/demo`, `/go/*`, security headers.
@@ -654,7 +657,7 @@ Branch `test/contract-fixtures`. The harness is `crates/server/tests/contract/` 
 Exit: all fixtures pass on both database dialects. OAuth is exercised for both plain OAuth2 and OIDC. The desktop
 app syncs with an existing token against a database upgraded from Django. The Angular UI works unchanged.
 
-### Phase 2 — Leptos UI and admin zone (2–3 weeks)
+### Phase 2 — Leptos UI and admin zone (done)
 
 1. `crates/app` skeleton with `cargo-leptos`, `shell.rs`, router, `style/` tokens and base CSS (§4.1), `ui/`
    (Dialog, Menu, Icon).
@@ -672,7 +675,7 @@ app syncs with an existing token against a database upgraded from Django. The An
 Exit: the same TUI feel in the review page, F1–F15 covered by end-to-end tests, the admin zone usable by a staff
 account and refused for others, including with a valid sync token.
 
-### Phase 3 — Cleanup (days)
+### Phase 3 — Cleanup (done apart from the steps in `docs/USER_TESTING.md`)
 
 - Release notes for each phase:
   - Phase 1: everyone is logged out once; `DEBUG` parsing changes.
