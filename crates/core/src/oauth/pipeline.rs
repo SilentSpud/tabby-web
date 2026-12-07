@@ -68,7 +68,7 @@ async fn run<C: ConnectionTrait>(db: &C, id: &Identity, current: Option<i64>) ->
         None => {
             let account = match current {
                 Some(c) => user::Entity::find_by_id(c).one(db).await?.ok_or(LoginError::Inactive)?,
-                None => match by_email(db, id).await? {
+                None => match by_verified_email(db, id).await? {
                     Some(u) => u,
                     None => create_user(db, id).await?,
                 },
@@ -120,9 +120,9 @@ async fn run<C: ConnectionTrait>(db: &C, id: &Identity, current: Option<i64>) ->
     Ok(account)
 }
 
-/// social_core's `associate_by_email`: the one user with this address, whether or not the provider verified it.
-async fn by_email<C: ConnectionTrait>(db: &C, id: &Identity) -> Result<Option<user::Model>, LoginError> {
-    let Some(email) = Some(id.email.trim().to_lowercase()).filter(|e| !e.is_empty()) else {
+/// §3.4 part 3 (B10): only an address the provider says is verified, and only when exactly one user has it.
+async fn by_verified_email<C: ConnectionTrait>(db: &C, id: &Identity) -> Result<Option<user::Model>, LoginError> {
+    let Some(email) = id.verified_email.as_deref().map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()) else {
         return Ok(None);
     };
     let trimmed_lower = Func::lower(Func::cust("TRIM").arg(Expr::col(user::Column::Email)));
@@ -168,7 +168,8 @@ async fn create_user<C: ConnectionTrait>(db: &C, id: &Identity) -> Result<user::
         username: Set(username),
         first_name: Set(String::new()),
         last_name: Set(String::new()),
-        email: Set(id.email.clone()),
+        // Only a verified address: association trusts app_user.email, so an unverified one must never land there
+        email: Set(id.verified_email.clone().unwrap_or_default()),
         is_staff: Set(false),
         is_active: Set(true),
         date_joined: Set(now),

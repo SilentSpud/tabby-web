@@ -1,5 +1,5 @@
-//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4), and bug B3
-//! against `fixtures/bugs/B3.json`.
+//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4), and bugs B3 and
+//! B10 against their `fixtures/bugs/<id>.json`.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -400,6 +400,29 @@ async fn b3_next_rule() {
         assert_eq!(res.status(), StatusCode::FOUND, "{next}");
         assert_eq!(res.headers()[header::LOCATION], case["expected_location"].as_str().unwrap(), "{next}");
     }
+}
+
+/// B10: mallory's unverified copy of alice's address gets a new user, not alice's account.
+#[tokio::test]
+async fn b10_unverified_email_not_associated() {
+    let fixture = bug("B10");
+    assert_eq!(fixture["expected"]["logged_in_as"], "a new user, or refused");
+    let e = env().await;
+    let alice = django_user(&e.db, "alice", "alice@example.test").await;
+    let mut jar = Jar::new();
+    assert_eq!(e.login("github", "mallory", None, &mut jar).await.status(), StatusCode::FOUND);
+    let who = e.session_user(&jar).await.unwrap();
+    assert_ne!(who, alice.id);
+    let mallory = user::Entity::find_by_id(who).one(&e.db).await.unwrap().unwrap();
+    assert_eq!((mallory.username.as_str(), mallory.email.as_str()), ("mallory", ""), "an unverified address is not stored");
+
+    // alice's own GitHub account, verified, does associate, case-insensitively
+    let mut active: user::ActiveModel = alice.clone().into();
+    active.email = Set(" Alice@Example.TEST ".into());
+    active.update(&e.db).await.unwrap();
+    let mut jar = Jar::new();
+    e.login("github", "alice-gh", None, &mut jar).await;
+    assert_eq!(e.session_user(&jar).await, Some(alice.id));
 }
 
 #[tokio::test]
