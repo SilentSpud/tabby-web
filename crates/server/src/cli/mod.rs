@@ -59,6 +59,7 @@ async fn serve(settings: Settings, migrate: bool) -> anyhow::Result<()> {
     if migrate {
         db::migrate(&conn).await.context("migrating the database")?;
     }
+    roles::startup(&conn, &settings).await;
     let cleanup = conn.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
