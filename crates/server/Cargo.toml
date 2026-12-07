@@ -33,3 +33,5 @@ tabby-migration.workspace = true
 [dev-dependencies]
 regex = "1.12.2"
 tempfile = "3.23.0"
+wiremock = "0.6.5"
+jsonwebtoken.workspace = true

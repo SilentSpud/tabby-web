@@ -1,0 +1,452 @@
+//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4).
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use http::{Request, Response, StatusCode, header};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, PaginatorTrait};
+use serde_json::{Value, json};
+use tabby_core::config::Settings;
+use tabby_core::entities::{social_auth, user};
+use tabby_core::{db, util};
+use tabby_server::{AppState, build_router};
+use tower::ServiceExt;
+use url::Url;
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+mod mock_github;
+
+const TENANT: &str = "contoso.test";
+const TENANT_ID: &str = "11111111-2222-3333-4444-555555555555";
+const AUTH0_DOMAIN: &str = "tenant.auth0.test";
+
+type Jar = BTreeMap<String, String>;
+
+/// Lets a test choose what the mock IdP's token and userinfo endpoints answer.
+#[derive(Clone, Default)]
+struct Slots {
+    id_token: Arc<Mutex<String>>,
+    userinfo: Arc<Mutex<Value>>,
+}
+
+struct Env {
+    app: Router,
+    db: DatabaseConnection,
+    host: &'static str,
+    _idp: MockServer,
+    slots: Slots,
+    _github: MockServer,
+}
+
+fn jwks() -> Value {
+    serde_json::from_str(include_str!("oauth/test-only-jwks.json")).unwrap()
+}
+
+fn mint(claims: Value) -> String {
+    let key = EncodingKey::from_rsa_pem(include_bytes!("oauth/test-only-rsa.pem")).unwrap();
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("test-key".into());
+    jsonwebtoken::encode(&header, &claims, &key).unwrap()
+}
+
+async fn idp(slots: &Slots) -> MockServer {
+    let server = MockServer::start().await;
+    let base = server.uri();
+    let docs = [
+        ("/oidc", format!("{base}/oidc"), format!("{base}/oidc")),
+        ("/auth0", format!("https://{AUTH0_DOMAIN}/"), format!("https://{AUTH0_DOMAIN}")),
+        (
+            "/mslogin/contoso.test",
+            format!("https://sts.windows.net/{TENANT_ID}/"),
+            format!("https://login.microsoftonline.com/{TENANT}"),
+        ),
+    ];
+    for (prefix, issuer, public) in docs {
+        let doc = json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{public}/authorize"),
+            "token_endpoint": format!("{public}/token"),
+            "userinfo_endpoint": format!("{public}/userinfo"),
+            "jwks_uri": format!("{public}/jwks"),
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("{prefix}/.well-known/openid-configuration")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(doc))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("{prefix}/jwks")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(jwks()))
+            .mount(&server)
+            .await;
+    }
+    let s = slots.clone();
+    Mock::given(method("POST"))
+        .and(path_regex("/token$"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "at-123",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "refresh_token": "rt-123",
+                "id_token": s.id_token.lock().unwrap().clone(),
+            }))
+        })
+        .mount(&server)
+        .await;
+    let s = slots.clone();
+    Mock::given(method("GET"))
+        .and(path_regex("/(userinfo|oauth2/v3/userinfo|v1\\.0/me|api/v4/user)$"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(s.userinfo.lock().unwrap().clone())
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn env_with(extra: &[(&str, &str)]) -> Env {
+    let idp_slots = Slots::default();
+    let idp = idp(&idp_slots).await;
+    let github = mock_github::start().await;
+    let oidc = format!("{}/oidc", idp.uri());
+    let mut vars: HashMap<String, String> = [
+        ("DATABASE_URL", "sqlite://:memory:"),
+        ("SECRET_KEY", "oauth-test"),
+        ("SOCIAL_AUTH_GITHUB_KEY", "gh-client"),
+        ("SOCIAL_AUTH_GITHUB_SECRET", "gh-secret"),
+        ("SOCIAL_AUTH_GITLAB_KEY", "gl-client"),
+        ("SOCIAL_AUTH_GITLAB_SECRET", "gl-secret"),
+        ("SOCIAL_AUTH_GOOGLE_OAUTH2_KEY", "google-client"),
+        ("SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET", "google-secret"),
+        ("SOCIAL_AUTH_MICROSOFT_GRAPH_KEY", "ms-client"),
+        ("SOCIAL_AUTH_MICROSOFT_GRAPH_SECRET", "ms-secret"),
+        ("SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_KEY", "azure-client"),
+        ("SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_SECRET", "azure-secret"),
+        ("SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_TENANT_ID", TENANT),
+        ("SOCIAL_AUTH_AUTH0_KEY", "auth0-client"),
+        ("SOCIAL_AUTH_AUTH0_SECRET", "auth0-secret"),
+        ("SOCIAL_AUTH_AUTH0_DOMAIN", AUTH0_DOMAIN),
+        ("SOCIAL_AUTH_OIDC_KEY", "oidc-client"),
+        ("SOCIAL_AUTH_OIDC_SECRET", "oidc-secret"),
+        ("SOCIAL_AUTH_OIDC_OIDC_ENDPOINT", &oidc),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect();
+    vars.extend(extra.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    let settings = Settings::from_env(&|k| vars.get(k).cloned()).unwrap();
+    let conn = db::connect(&settings.database_url).await.unwrap();
+    db::migrate(&conn).await.unwrap();
+    let mut state = AppState::new(settings, conn.clone());
+    let base = idp.uri();
+    state.oauth = Arc::new(
+        mock_github::client(state.settings.clone(), &github)
+            .with_rewrite("https://gitlab.com/", format!("{base}/gitlab/"))
+            .with_rewrite("https://oauth2.googleapis.com/", format!("{base}/google/"))
+            .with_rewrite("https://www.googleapis.com/", format!("{base}/google/"))
+            .with_rewrite("https://login.microsoftonline.com/", format!("{base}/mslogin/"))
+            .with_rewrite("https://graph.microsoft.com/", format!("{base}/graph/"))
+            .with_rewrite(format!("https://{AUTH0_DOMAIN}/"), format!("{base}/auth0/")),
+    );
+    let host = if vars.contains_key("FRONTEND_URL") { "tabby-split" } else { "tabby-bugs" };
+    Env { app: build_router(state), db: conn, host, _idp: idp, slots: idp_slots, _github: github }
+}
+
+async fn env() -> Env {
+    env_with(&[]).await
+}
+
+fn cookies_of(res: &Response<Body>) -> Vec<(String, String, bool)> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| {
+            let v = v.to_str().unwrap();
+            let (pair, attrs) = v.split_once(';').unwrap_or((v, ""));
+            let (name, value) = pair.split_once('=').unwrap();
+            (name.to_owned(), value.trim_matches('"').to_owned(), attrs.contains("Max-Age=0"))
+        })
+        .collect()
+}
+
+impl Env {
+    async fn get(&self, path: &str, jar: &mut Jar) -> Response<Body> {
+        let mut req = Request::get(path).header(header::HOST, self.host);
+        if !jar.is_empty() {
+            let cookies: Vec<String> = jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            req = req.header(header::COOKIE, cookies.join("; "));
+        }
+        let res = self.app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        for (name, value, expired) in cookies_of(&res) {
+            if expired {
+                jar.remove(&name);
+            } else {
+                jar.insert(name, value);
+            }
+        }
+        res
+    }
+
+    /// The login redirect; returns the provider URL's query.
+    async fn start(&self, provider: &str, next: Option<&str>, jar: &mut Jar) -> HashMap<String, String> {
+        let mut p = format!("/api/1/auth/social/login/{provider}/");
+        if let Some(n) = next {
+            p.push_str(&format!("?next={}", url::form_urlencoded::byte_serialize(n.as_bytes()).collect::<String>()));
+        }
+        let res = self.get(&p, jar).await;
+        assert_eq!(res.status(), StatusCode::FOUND, "{provider} login");
+        let location = Url::parse(res.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        location.query_pairs().into_owned().collect()
+    }
+
+    async fn callback(&self, provider: &str, code: &str, state: &str, jar: &mut Jar) -> Response<Body> {
+        self.get(&format!("/api/1/auth/social/complete/{provider}/?code={code}&state={state}"), jar).await
+    }
+
+    /// A whole login; `id_token` gets the nonce from the authorize URL.
+    async fn login(&self, provider: &str, code: &str, claims: Option<Value>, jar: &mut Jar) -> Response<Body> {
+        let q = self.start(provider, None, jar).await;
+        if let Some(mut claims) = claims {
+            if let Some(n) = q.get("nonce") {
+                claims["nonce"] = json!(n);
+            }
+            *self.slots.id_token.lock().unwrap() = mint(claims);
+        }
+        self.callback(provider, code, &q["state"], jar).await
+    }
+
+    fn userinfo(&self, v: Value) {
+        *self.slots.userinfo.lock().unwrap() = v;
+    }
+
+    async fn counts(&self) -> (u64, u64) {
+        (
+            user::Entity::find().count(&self.db).await.unwrap(),
+            social_auth::Entity::find().count(&self.db).await.unwrap(),
+        )
+    }
+
+    async fn rows(&self) -> Vec<social_auth::Model> {
+        social_auth::Entity::find().all(&self.db).await.unwrap()
+    }
+
+    /// Who the jar's session belongs to, read the way the auth layer does.
+    async fn session_user(&self, jar: &Jar) -> Option<i64> {
+        let key = jar.get("sessionid")?;
+        let row = tabby_core::entities::session::Entity::find_by_id(key.clone()).one(&self.db).await.unwrap()?;
+        let data: Value = serde_json::from_str(&row.data).unwrap();
+        data["_auth_user_id"].as_str()?.parse().ok()
+    }
+}
+
+/// A user as Django created it.
+async fn django_user(db: &DatabaseConnection, username: &str, email: &str) -> user::Model {
+    let now = util::now();
+    user::ActiveModel {
+        password: Set(util::unusable_password()),
+        last_login: Set(None),
+        is_superuser: Set(false),
+        username: Set(username.into()),
+        first_name: Set(String::new()),
+        last_name: Set(String::new()),
+        email: Set(email.into()),
+        is_staff: Set(false),
+        is_active: Set(true),
+        date_joined: Set(now),
+        active_version: Set(None),
+        custom_connection_gateway: Set(None),
+        custom_connection_gateway_token: Set(None),
+        created_at: Set(now),
+        modified_at: Set(now),
+        active_config_id: Set(None),
+        config_sync_token: Set(util::new_sync_token()),
+        force_pro: Set(false),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap()
+}
+
+/// A `social_auth_usersocialauth` row as social_django wrote it (`social-rows.json`).
+async fn django_row(db: &DatabaseConnection, provider: &str, uid: &str, user_id: i64, extra: Value) {
+    let now = util::now();
+    social_auth::ActiveModel {
+        provider: Set(provider.into()),
+        uid: Set(uid.into()),
+        extra_data: Set(extra.to_string()),
+        user_id: Set(user_id),
+        created: Set(now),
+        modified: Set(now),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn claims(iss: &str, aud: &str, sub: &str, extra: Value) -> Value {
+    let mut c = json!({"iss": iss, "aud": aud, "sub": sub, "iat": now(), "exp": now() + 300});
+    c.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    c
+}
+
+/// Logs in through Rust as an account Django already linked, and checks §3.4's promise: same user, canonical uid,
+/// no new rows.
+async fn assert_adopted(e: &Env, provider: &str, legacy_uid: &str, canonical: &str, code: &str, id_token: Option<Value>) {
+    let owner = django_user(&e.db, "owner", "owner@example.test").await;
+    django_row(&e.db, provider, legacy_uid, owner.id, json!({"auth_time": 1, "access_token": "old"})).await;
+    let before = e.counts().await;
+    let mut jar = Jar::new();
+    let res = e.login(provider, code, id_token, &mut jar).await;
+    assert_eq!(res.status(), StatusCode::FOUND, "{provider}");
+    assert_eq!(e.session_user(&jar).await, Some(owner.id), "{provider}: same app_user.id");
+    assert_eq!(e.counts().await, before, "{provider}: no new rows");
+    let row = &e.rows().await[0];
+    assert_eq!((row.provider.as_str(), row.uid.as_str(), row.user_id), (provider, canonical, owner.id));
+    let extra = row.extra();
+    assert_eq!(extra["access_token"], json!(if provider == "github" { "gho_frank" } else { "at-123" }));
+    assert!(extra["auth_time"].as_i64().unwrap() >= now() - 60, "{provider}: extra_data refreshed");
+}
+
+#[tokio::test]
+async fn github_row_adopted() {
+    let e = env().await;
+    assert_adopted(&e, "github", "1005", "1005", "frank", None).await;
+    let extra = e.rows().await[0].extra();
+    for (k, v) in [("login", json!("frank")), ("id", json!(1005)), ("expires", Value::Null), ("token_type", json!("bearer"))] {
+        assert_eq!(extra[k], v, "{k}");
+    }
+}
+
+#[tokio::test]
+async fn gitlab_row_adopted() {
+    let e = env().await;
+    e.userinfo(json!({"id": 42, "username": "gl", "email": "gl@example.test", "name": "Gil Lab", "confirmed_at": "2020-01-01"}));
+    assert_adopted(&e, "gitlab", "42", "42", "c", None).await;
+    let extra = e.rows().await[0].extra();
+    assert_eq!((extra["id"].clone(), extra["expires"].clone(), extra["refresh_token"].clone()), (json!(42), json!(3600), json!("rt-123")));
+}
+
+#[tokio::test]
+async fn google_email_uid_rewritten_to_sub() {
+    let e = env().await;
+    e.userinfo(json!({"sub": "1093", "email": "gina@example.test", "email_verified": true, "name": "Gina G"}));
+    assert_adopted(&e, "google-oauth2", "gina@example.test", "1093", "c", None).await;
+    // The second login finds the canonical row directly
+    let mut jar = Jar::new();
+    e.userinfo(json!({"sub": "1093", "email": "gina-new@example.test", "email_verified": true}));
+    assert_eq!(e.login("google-oauth2", "c", None, &mut jar).await.status(), StatusCode::FOUND);
+    assert_eq!(e.counts().await, (1, 1));
+    let owner = user::Entity::find().one(&e.db).await.unwrap().unwrap();
+    assert_eq!(owner.email, "owner@example.test", "social_core never updated the email");
+}
+
+#[tokio::test]
+async fn microsoft_graph_row_adopted() {
+    let e = env().await;
+    e.userinfo(json!({"id": "graph-7", "userPrincipalName": "mo@contoso.test", "mail": null, "displayName": "Mo M"}));
+    assert_adopted(&e, "microsoft-graph", "graph-7", "graph-7", "c", None).await;
+}
+
+#[tokio::test]
+async fn azure_tenant_row_adopted() {
+    let e = env().await;
+    let iss = format!("https://sts.windows.net/{TENANT_ID}/");
+    let c = claims(&iss, "azure-client", "az-sub", json!({"name": "Ann Azure", "upn": "ann@contoso.test", "groups": ["ops"]}));
+    assert_adopted(&e, "azuread-tenant-oauth2", "az-sub", "az-sub", "c", Some(c)).await;
+    let extra = e.rows().await[0].extra();
+    assert_eq!(extra["groups"], json!(["ops"]));
+    assert!(extra["id_token"].as_str().is_some_and(|t| !t.is_empty()));
+    assert_eq!(extra["first_name"], json!("Ann"));
+}
+
+#[tokio::test]
+async fn auth0_row_adopted() {
+    let e = env().await;
+    let iss = format!("https://{AUTH0_DOMAIN}/");
+    let c = claims(&iss, "auth0-client", "auth0|77", json!({"nickname": "zed", "email": "z@example.test", "picture": "p"}));
+    assert_adopted(&e, "auth0", "auth0|77", "auth0|77", "c", Some(c)).await;
+    assert_eq!(e.rows().await[0].extra()["picture"], json!("p"));
+}
+
+#[tokio::test]
+async fn ambiguous_verified_email_refused() {
+    let e = env().await;
+    django_user(&e.db, "d1", "dave@example.test").await;
+    django_user(&e.db, "d2", "DAVE@example.test").await;
+    let mut jar = Jar::new();
+    let res = e.login("github", "dave", None, &mut jar).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("contact your administrator"));
+    assert_eq!(e.counts().await, (2, 0));
+    assert_eq!(e.session_user(&jar).await, None);
+}
+
+#[tokio::test]
+async fn state_checks() {
+    let e = env().await;
+    // No login started
+    let mut jar = Jar::new();
+    assert_eq!(e.callback("github", "dave", "x", &mut jar).await.status(), StatusCode::BAD_REQUEST);
+    // Wrong state, and the pending login is gone afterwards
+    let q = e.start("github", None, &mut jar).await;
+    assert_eq!(e.callback("github", "dave", "forged", &mut jar).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(e.callback("github", "dave", &q["state"], &mut jar).await.status(), StatusCode::BAD_REQUEST);
+    // A callback can't be replayed
+    let q = e.start("github", None, &mut jar).await;
+    let first = e.callback("github", "dave", &q["state"], &mut jar).await;
+    assert_eq!(first.status(), StatusCode::FOUND);
+    assert!(cookies_of(&first).iter().any(|c| c.0 == "XSRF-TOKEN"), "CSRF token rotated at login");
+    assert_eq!(e.callback("github", "dave", &q["state"], &mut jar).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(e.counts().await, (1, 1));
+    // The provider refusing the code
+    let q = e.start("github", None, &mut jar).await;
+    assert_eq!(e.callback("github", "nobody", &q["state"], &mut jar).await.status(), StatusCode::BAD_GATEWAY);
+    // Cancelled at the provider
+    let q = e.start("github", None, &mut jar).await;
+    let res = e.get(&format!("/api/1/auth/social/complete/github/?error=access_denied&state={}", q["state"]), &mut jar).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn new_user_username_rules() {
+    let e = env().await;
+    django_user(&e.db, "dave", "someone@example.test").await;
+    let mut jar = Jar::new();
+    e.login("github", "dave", None, &mut jar).await;
+    let u = user::Entity::find_by_id(e.session_user(&jar).await.unwrap()).one(&e.db).await.unwrap().unwrap();
+    assert!(u.username.starts_with("dave") && u.username.len() == 4 + 16, "{}", u.username);
+    assert_eq!((u.first_name.as_str(), u.last_name.as_str()), ("Dave", "Example"));
+    assert_eq!(u.config_sync_token.len(), 128);
+    assert!(u.password.starts_with('!') && u.last_login.is_some());
+
+    // Azure's username is the full name, cleaned
+    let iss = format!("https://sts.windows.net/{TENANT_ID}/");
+    let c = claims(&iss, "azure-client", "az-2", json!({"name": "Jörg Ünal", "upn": "j@contoso.test"}));
+    let mut jar = Jar::new();
+    e.login("azuread-tenant-oauth2", "c", Some(c), &mut jar).await;
+    let u = user::Entity::find_by_id(e.session_user(&jar).await.unwrap()).one(&e.db).await.unwrap().unwrap();
+    assert_eq!(u.username, "Jrgnal");
+}
+
+#[tokio::test]
+async fn unconfigured_and_unknown_providers_404() {
+    let e = env_with(&[("SOCIAL_AUTH_GITLAB_SECRET", "")]).await;
+    let mut jar = Jar::new();
+    for p in ["/api/1/auth/social/login/gitlab/", "/api/1/auth/social/login/nope/", "/api/1/auth/social/complete/gitlab/?code=c&state=s"] {
+        assert_eq!(e.get(p, &mut jar).await.status(), StatusCode::NOT_FOUND, "{p}");
+    }
+    let res = e.get("/api/1/auth/social/login/github?next=/app", &mut jar).await;
+    assert_eq!(res.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(res.headers()[header::LOCATION], "/api/1/auth/social/login/github/?next=/app");
+}

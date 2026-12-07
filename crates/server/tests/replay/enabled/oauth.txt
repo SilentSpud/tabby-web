@@ -1,0 +1,16 @@
+# Providers and social login (feat/rust-oauth). Logins go through login() in replay.rs against a mock GitHub.
+providers
+social-login-github
+social-login-no-slash
+social-login-unknown
+github-complete-new-user
+github-complete-returning-user
+github-complete-email-match
+github-complete
+social-login-oidc
+# social-login-unconfigured: 404 instead of a redirect to the provider with client_id=None
+# social-complete-no-session, github-complete-already-associated: a 400/403 "Login failed" page instead of a 500
+# github-complete-connect: the pending login is removed from the session (one use), so sessionid is sent again
+# Need /api/1/user (storage area); should match once it lands:
+#   user-session, user-session-returning, user-session-email-match, user-after-logout
+# user-session-github-connected, user-session-after-conflict: B15, 200 instead of 500 once /api/1/user lands

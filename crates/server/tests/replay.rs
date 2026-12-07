@@ -1,18 +1,21 @@
 //! Replays the Phase 0 contract fixtures against the Rust router. See `tests/replay/README.md`.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use http::{HeaderMap, Request, header};
+use http::{HeaderMap, Request, Response, header};
 use regex::Regex;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection};
 use serde_json::{Map, Value, json};
 use tabby_core::config::Settings;
 use tabby_core::entities::{config, user};
 use tabby_core::{db, util};
-use tabby_server::{AppState, build_router, csrf, session};
+use tabby_server::{AppState, build_router, csrf};
 use tower::ServiceExt;
+
+mod mock_github;
 
 const ALICE_TOKEN: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const BOB_TOKEN: &str = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
@@ -182,19 +185,32 @@ async fn seed(db: &DatabaseConnection) {
     alice.update(db).await.unwrap();
 }
 
-/// Signs a client in as a GitHub persona would end up. Stands in for the OAuth flow until it exists: the OAuth
-/// branch replaces this with a real login through a mock GitHub.
-async fn login(db: &DatabaseConnection, jar: &mut BTreeMap<String, String>, persona: &str) {
-    let username = if persona == "alice-gh" { "alice" } else { persona };
-    let found = user::Entity::find().filter(user::Column::Username.eq(username)).one(db).await.unwrap();
-    let user = match found {
-        Some(u) => u,
-        None => add_user(db, username, &format!("{username}@example.test"), &util::new_sync_token()).await,
-    };
-    let mut data = Map::new();
-    data.insert("_auth_user_id".into(), Value::String(user.id.to_string()));
-    jar.insert(session::COOKIE.into(), session::store_new(db, &data).await.unwrap());
-    jar.insert(csrf::COOKIE.into(), util::random_string(64));
+/// Signs a client in through the real flow: the login redirect, then the callback with the persona's code
+/// against the mock GitHub. Returns the callback's response for the step's `case`.
+async fn login(app: &Router, variant: &str, jar: &mut BTreeMap<String, String>, step: &Value) -> Response<Body> {
+    let provider = step["provider"].as_str().unwrap();
+    let mut path = format!("/api/1/auth/social/login/{provider}/");
+    if let Some(next) = step["next"].as_str() {
+        path.push_str(&format!("?next={}", urlencoding_component(next)));
+    }
+    let res = app.clone().oneshot(request(variant, &browser(&path, jar), jar)).await.unwrap();
+    assert_eq!(res.status(), 302, "login redirect for {step}");
+    update_jar(jar, &parse_cookies(res.headers()));
+    let location = url::Url::parse(res.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+    let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
+    let callback = url::Url::parse(&query["redirect_uri"]).unwrap();
+    let persona = step["persona"].as_str().unwrap();
+    let path = format!("{}?code={persona}&state={}", callback.path(), query["state"]);
+    app.clone().oneshot(request(variant, &browser(&path, jar), jar)).await.unwrap()
+}
+
+/// A GET that sends every cookie in the jar, as a browser following redirects would.
+fn browser(path: &str, jar: &BTreeMap<String, String>) -> Value {
+    json!({"method": "GET", "path": path, "cookies": jar.keys().collect::<Vec<_>>()})
+}
+
+fn urlencoding_component(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 fn substitute(s: &str) -> String {
@@ -367,13 +383,20 @@ fn compare(fixture: &Value, status: u16, headers: &HeaderMap, cookies: &[Cookie]
     errors
 }
 
+fn read_fixture(dir: &Path, case: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{case}.json"))).unwrap()).unwrap()
+}
+
 async fn replay(variant: &str, enabled: &BTreeSet<String>) -> (usize, Vec<String>) {
     let sb = sandbox();
     let settings = settings(variant, &sb);
     let conn = db::connect(&settings.database_url).await.unwrap();
     db::migrate(&conn).await.unwrap();
     seed(&conn).await;
-    let app: Router = build_router(AppState::new(settings, conn.clone()));
+    let github = mock_github::start().await;
+    let mut state = AppState::new(settings, conn.clone());
+    state.oauth = Arc::new(mock_github::client(state.settings.clone(), &github));
+    let app: Router = build_router(state);
 
     let dir = fixtures().join(variant);
     let sequence: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("_sequence.json")).unwrap()).unwrap();
@@ -381,16 +404,24 @@ async fn replay(variant: &str, enabled: &BTreeSet<String>) -> (usize, Vec<String
     let mut checked = 0;
     let mut failures = vec![];
     for step in sequence["steps"].as_array().unwrap() {
-        if let Some(l) = step.get("login") {
+        let (case, res, jar) = if let Some(l) = step.get("login") {
             let jar = jars.entry(l["client"].as_str().unwrap().into()).or_default();
-            login(&conn, jar, l["persona"].as_str().unwrap()).await;
-            continue;
-        }
-        let case = step["case"].as_str().unwrap();
-        let fixture: Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{case}.json"))).unwrap()).unwrap();
-        let jar = jars.entry(step["client"].as_str().unwrap().into()).or_default();
-        let res = app.clone().oneshot(request(variant, &fixture["request"], jar)).await.unwrap();
+            let res = login(&app, variant, jar, l).await;
+            match l["case"].as_str() {
+                Some(case) => (case, res, jar),
+                None => {
+                    update_jar(jar, &parse_cookies(res.headers()));
+                    continue;
+                }
+            }
+        } else {
+            let case = step["case"].as_str().unwrap();
+            let fixture = read_fixture(&dir, case);
+            let jar = jars.entry(step["client"].as_str().unwrap().into()).or_default();
+            let res = app.clone().oneshot(request(variant, &fixture["request"], jar)).await.unwrap();
+            (case, res, jar)
+        };
+        let fixture = read_fixture(&dir, case);
         let status = res.status().as_u16();
         let headers = res.headers().clone();
         let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
