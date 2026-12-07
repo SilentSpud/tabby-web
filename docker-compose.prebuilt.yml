@@ -1,9 +1,8 @@
-# Use this file for quick deployment with pre-built images (no build required)
-# Usage: docker-compose -f docker-compose.prebuilt.yml up -d
+# Pulls the published image instead of building: docker compose -f docker-compose.prebuilt.yml up -d
 
 services:
     tabby:
-        image: ghcr.io/eugeny/tabby-web:latest
+        image: ghcr.io/silentspud/tabby-web:latest
         restart: always
         depends_on:
         - db
@@ -12,18 +11,64 @@ services:
         environment:
         - DATABASE_URL=mysql://root:123@db/tabby
         - PORT=80
-        - DEBUG=False
-        - DOCKERIZE_ARGS="-wait tcp://db:3306 -timeout 60s"
+        # Required unless DEBUG is on: put SECRET_KEY=$(openssl rand -hex 32) in .env beside this file
+        - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
+        # 1/true/yes/on; anything else is off
+        - DEBUG=0
         #
-        # OAuth Providers - uncomment and configure at least one:
+        # Split deployments (see docs/DEPLOYMENT.md):
+        # - FRONTEND_URL=https://tabby.example.com
+        # - BACKEND_URL=https://api.tabby.example.com
+        # - CORS_EXTRA_URL=https://other-client.example.com
+        # - SESSION_COOKIE_DOMAIN=.example.com
+        # Let https://tabby.sh embed this instance and call its API (off by default):
+        # - ALLOW_TABBY_SH_EMBED=1
+        #
+        # OAuth Providers - uncomment and configure:
         # - SOCIAL_AUTH_GITHUB_KEY=your_github_client_id
         # - SOCIAL_AUTH_GITHUB_SECRET=your_github_client_secret
         # - SOCIAL_AUTH_GITLAB_KEY=your_gitlab_client_id
         # - SOCIAL_AUTH_GITLAB_SECRET=your_gitlab_client_secret
+        # - SOCIAL_AUTH_GITLAB_API_URL=https://gitlab.example.com
         # - SOCIAL_AUTH_GOOGLE_OAUTH2_KEY=your_google_client_id
         # - SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET=your_google_client_secret
+        #
+        # Microsoft/Azure AD (multi-tenant - allows any Microsoft account):
         # - SOCIAL_AUTH_MICROSOFT_GRAPH_KEY=your_microsoft_client_id
         # - SOCIAL_AUTH_MICROSOFT_GRAPH_SECRET=your_microsoft_client_secret
+        #
+        # Azure AD Single-Tenant (restricts to specific organization):
+        # - SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_KEY=your_azure_client_id
+        # - SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_SECRET=your_azure_client_secret
+        # - SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_TENANT_ID=your_tenant_id
+        #
+        # Auth0:
+        # - SOCIAL_AUTH_AUTH0_DOMAIN=your-tenant.auth0.com
+        # - SOCIAL_AUTH_AUTH0_KEY=your_auth0_client_id
+        # - SOCIAL_AUTH_AUTH0_SECRET=your_auth0_client_secret
+        # - SOCIAL_AUTH_AUTH0_GROUPS_CLAIM=https://example.com/groups
+        #
+        # Generic OpenID Connect (Keycloak, Authentik, Dex, ...):
+        # - SOCIAL_AUTH_OIDC_OIDC_ENDPOINT=https://sso.example.com/realms/main
+        # - SOCIAL_AUTH_OIDC_KEY=your_oidc_client_id
+        # - SOCIAL_AUTH_OIDC_SECRET=your_oidc_client_secret
+        # - SOCIAL_AUTH_OIDC_NAME=Company SSO
+        # - SOCIAL_AUTH_OIDC_GROUPS_CLAIM=groups
+        #
+        # Connection gateway admin TLS (paths inside the container):
+        # - CONNECTION_GATEWAY_AUTH_CA=/certs/ca.pem
+        # - CONNECTION_GATEWAY_AUTH_CERTIFICATE=/certs/client.pem
+        # - CONNECTION_GATEWAY_AUTH_KEY=/certs/client.key
+        # Skip gateway certificate checks, as the Django version did:
+        # - CONNECTION_GATEWAY_TLS_INSECURE=1
+        #
+        # Seed the roles on first start only; manage them with `tabby role` afterwards:
+        # - GITHUB_ELIGIBLE_SPONSORSHIPS=your_github_login
+        # - GITHUB_SPONSORS_MIN_PAYMENT=3
+        #
+        # - APP_DIST_STORAGE=file:///app-dist
+        # - NPM_REGISTRY=https://registry.npmjs.org
+        # - RUST_LOG=info
 
     db:
         image: mariadb:10.7.1
