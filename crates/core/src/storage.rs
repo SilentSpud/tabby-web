@@ -129,20 +129,28 @@ impl Storage {
         Ok(names)
     }
 
-    /// Resolves `/app-dist/<version>/<path>`.
+    /// Resolves `/app-dist/<version>/<path>`. Anything that isn't plain relative segments is missing (B1).
     pub async fn locate(&self, version: &str, path: &str) -> CoreResult<Located> {
+        let Some(segments) = safe_segments(path).filter(|_| is_safe_segment(version)) else {
+            return Ok(Located::Missing);
+        };
         match self {
             Storage::Local { root } => {
-                let file = root.join(version).join(path);
-                if tokio::fs::metadata(&file).await.is_ok_and(|m| m.is_file()) {
-                    Ok(Located::File(file))
-                } else {
-                    Ok(Located::Missing)
+                let Ok(root) = tokio::fs::canonicalize(root).await else { return Ok(Located::Missing) };
+                let joined = segments.iter().fold(root.join(version), |p, s| p.join(s));
+                // Checked again after resolving, in case a symlink inside storage points out of it
+                match tokio::fs::canonicalize(&joined).await {
+                    Ok(real)
+                        if real.starts_with(&root) && tokio::fs::metadata(&real).await.is_ok_and(|m| m.is_file()) =>
+                    {
+                        Ok(Located::File(real))
+                    }
+                    _ => Ok(Located::Missing),
                 }
             }
             Storage::Remote(r) => {
                 let mut parts = vec![version];
-                parts.extend(path.split('/'));
+                parts.extend(segments);
                 Ok(Located::Redirect(r.url_for(&parts).await))
             }
         }
@@ -359,6 +367,7 @@ mod tests {
         let Located::Redirect(url) = storage.locate("1.0.0", "tabby-core/index.js").await.unwrap() else { panic!() };
         assert!(url.contains("/app-dist/1.0.0/tabby-core/index.js?"), "{url}");
         assert!(url.contains("X-Amz-Signature=") && url.contains("X-Amz-Expires=3600"), "{url}");
+        assert_eq!(storage.locate("1.0.0", "../x").await.unwrap(), Located::Missing);
     }
 
     #[tokio::test]
@@ -384,6 +393,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(f).unwrap(), "v2");
         assert_eq!(storage.locate("1.0.0", "tabby-core/index.js").await.unwrap(), Located::Missing);
         assert_eq!(storage.locate("1.0.0", "tabby-ssh").await.unwrap(), Located::Missing, "directories aren't files");
+        assert_eq!(storage.locate("1.0.0", "../1.0.0/tabby-ssh/index.js").await.unwrap(), Located::Missing);
 
         assert!(storage.remove_version("1.0.0").await.unwrap());
         assert!(!storage.remove_version("1.0.0").await.unwrap());
