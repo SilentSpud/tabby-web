@@ -1,0 +1,25 @@
+{
+  "variant": "same-origin",
+  "case": "index-root",
+  "request": {
+    "method": "GET",
+    "path": "/"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "content-disposition": "inline; filename=\"index.html\""
+    },
+    "body_html": {
+      "title": "Tabby - a terminal for a more modern age",
+      "length": 1761,
+      "sha256": "bfcbbba094d042844746d2c193f57d9af4010f2383ed7cea90bab23c8243707a"
+    }
+  }
+}

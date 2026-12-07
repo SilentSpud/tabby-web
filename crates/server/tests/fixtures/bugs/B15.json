@@ -1,0 +1,14 @@
+{
+  "id": "B15",
+  "title": "A user with two GitHub logins gets 500 from /api/1/user",
+  "reproduced": true,
+  "observed": {
+    "steps": "GitHub login as dave, then Settings \u2192 connect GitHub as carol-gh, then GET /api/1/user",
+    "status": 500
+  },
+  "expected": {
+    "status": 200,
+    "rule": "sponsor check over every GitHub link (any qualifies); github_username from the oldest"
+  },
+  "note": "check_is_sponsor calls social_auth.get(provider='github'), which raises MultipleObjectsReturned. Settings offers 'Connect a GitHub account' whatever is already linked, so any user can do this. It also locks out a user whose email matched a second GitHub account (B10)"
+}

@@ -1,0 +1,29 @@
+{
+  "variant": "same-origin",
+  "case": "user-session-github-connected",
+  "note": "A logged-in user adds a second GitHub login; github_username comes from the first row",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/user",
+    "auth": "session frank",
+    "cookies": [
+      "XSRF-TOKEN",
+      "sessionid"
+    ]
+  },
+  "response": {
+    "status": 500,
+    "headers": {
+      "content-type": "text/html",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body_html": {
+      "title": "Server Error (500)",
+      "length": 145,
+      "sha256": "fd62a53afdd49595ccd111b6ac06466a1690e7c8da4aeb0e884b5e0f4e937624"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "B2",
+  "title": "DEBUG=False enables Django debug pages",
+  "reproduced": true,
+  "observed": {
+    "variant": "tabby-debug-false (DEBUG=False)",
+    "request": {
+      "method": "GET",
+      "path": "/nope"
+    },
+    "status": 404,
+    "debug_page": true,
+    "lists_urlconf": true
+  },
+  "expected": {
+    "status": 404,
+    "rule": "DEBUG parses 1/true/yes/on only; no debug page for DEBUG=False"
+  }
+}

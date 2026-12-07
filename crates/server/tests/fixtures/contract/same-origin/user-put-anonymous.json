@@ -1,0 +1,25 @@
+{
+  "variant": "same-origin",
+  "case": "user-put-anonymous",
+  "request": {
+    "method": "PUT",
+    "path": "/api/1/user",
+    "body": {
+      "custom_connection_gateway": "x"
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "detail": "You do not have permission to perform this action."
+    }
+  }
+}

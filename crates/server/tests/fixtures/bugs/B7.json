@@ -1,0 +1,17 @@
+{
+  "id": "B7",
+  "title": "Sponsor check uses the total of all sponsorships",
+  "reproduced": true,
+  "observed": {
+    "variant": "tabby-sponsors (eligible: eugeny, minimum $5)",
+    "persona": "erin: $1/month to eugeny, $10/month to someone else",
+    "status": 200,
+    "is_sponsor": true,
+    "is_pro": true
+  },
+  "expected": {
+    "is_sponsor": false,
+    "is_pro": false,
+    "rule": "compare each eligible sponsorship's tier.monthlyPriceInDollars"
+  }
+}

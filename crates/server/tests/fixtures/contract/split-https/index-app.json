@@ -1,0 +1,20 @@
+{
+  "variant": "split-https",
+  "case": "index-app",
+  "request": {
+    "method": "GET",
+    "path": "/app"
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "location": "https://frontend.test",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    }
+  }
+}

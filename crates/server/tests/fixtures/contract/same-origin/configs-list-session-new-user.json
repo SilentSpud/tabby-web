@@ -1,0 +1,25 @@
+{
+  "variant": "same-origin",
+  "case": "configs-list-session-new-user",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/configs",
+    "auth": "session frank",
+    "cookies": [
+      "XSRF-TOKEN",
+      "sessionid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, POST, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": []
+  }
+}

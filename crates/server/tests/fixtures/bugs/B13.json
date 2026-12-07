@@ -1,0 +1,17 @@
+{
+  "id": "B13",
+  "title": "A silent gateway costs ~20 s and a 500; the other gateways are never tried",
+  "reproduced": true,
+  "observed": {
+    "variant": "tabby-gw-hang (gateway accepts TLS, never answers)",
+    "outcome": {
+      "status": 500,
+      "seconds": 20.1
+    }
+  },
+  "expected": {
+    "status": 503,
+    "max_seconds": 6,
+    "rule": "5 s timeout per gateway"
+  }
+}

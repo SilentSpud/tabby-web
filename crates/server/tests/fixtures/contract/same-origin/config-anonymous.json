@@ -1,0 +1,22 @@
+{
+  "variant": "same-origin",
+  "case": "config-anonymous",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/configs/1"
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "detail": "Authentication credentials were not provided."
+    }
+  }
+}

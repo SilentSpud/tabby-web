@@ -1,0 +1,34 @@
+{
+  "variant": "same-origin",
+  "case": "social-login-unconfigured",
+  "note": "Backend installed but has no key or secret",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/auth/social/login/gitlab/"
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "location": "https://gitlab.com/oauth/authorize?client_id=None&redirect_uri=http://tabby/api/1/auth/social/complete/gitlab/&state=<state>&response_type=code&scope=read_user",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "cache-control": "max-age=0, no-cache, no-store, must-revalidate, private"
+    },
+    "set_cookie": [
+      {
+        "name": "sessionid",
+        "value": "<value>",
+        "attributes": {
+          "expires": "<date>",
+          "httponly": true,
+          "max-age": "1209600",
+          "path": "/",
+          "samesite": "Lax"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "id": "B1",
+  "title": "app-dist path traversal reads files outside APP_DIST_STORAGE",
+  "reproduced": true,
+  "observed": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/app-dist/1.0.187-nightly.1/..%2F..%2F..%2Fetc%2Fpasswd"
+      },
+      "status": 200,
+      "body_starts_with": "root:",
+      "file_outside_storage_served": true
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/app-dist/%2E%2E/etc%2Fpasswd"
+      },
+      "status": 200,
+      "body_starts_with": "root:",
+      "file_outside_storage_served": true
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/app-dist/1.0.187-nightly.1/tabby-web-container%2F..%2F..%2F..%2Fetc%2Fhostname"
+      },
+      "status": 200,
+      "body_starts_with": null,
+      "file_outside_storage_served": true
+    }
+  ],
+  "expected": {
+    "status": [
+      400,
+      404
+    ],
+    "rule": "reject '..', absolute paths, backslashes and NUL in version and path"
+  }
+}

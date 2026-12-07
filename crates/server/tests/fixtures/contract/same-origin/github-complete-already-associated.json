@@ -1,0 +1,28 @@
+{
+  "variant": "same-origin",
+  "case": "github-complete-already-associated",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/auth/social/complete/github/?code=<code>&state=<state>",
+    "auth": "github callback",
+    "cookies": [
+      "XSRF-TOKEN",
+      "sessionid"
+    ]
+  },
+  "response": {
+    "status": 500,
+    "headers": {
+      "content-type": "text/html",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body_html": {
+      "title": "Server Error (500)",
+      "length": 145,
+      "sha256": "fd62a53afdd49595ccd111b6ac06466a1690e7c8da4aeb0e884b5e0f4e937624"
+    }
+  }
+}

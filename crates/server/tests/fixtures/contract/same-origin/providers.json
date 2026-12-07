@@ -1,0 +1,33 @@
+{
+  "variant": "same-origin",
+  "case": "providers",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/auth/providers"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": [
+      {
+        "id": "github",
+        "name": "GitHub",
+        "icon": "github",
+        "cls": "btn-primary"
+      },
+      {
+        "id": "oidc",
+        "name": "SSO",
+        "icon": "openid",
+        "cls": "btn-info"
+      }
+    ]
+  }
+}

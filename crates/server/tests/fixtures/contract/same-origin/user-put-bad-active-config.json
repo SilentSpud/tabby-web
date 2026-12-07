@@ -1,0 +1,37 @@
+{
+  "variant": "same-origin",
+  "case": "user-put-bad-active-config",
+  "request": {
+    "method": "PUT",
+    "path": "/api/1/user",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": {
+      "active_config": 999
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "id": [
+        "This field is required."
+      ],
+      "active_config": [
+        "Invalid pk \"999\" - object does not exist."
+      ],
+      "config_sync_token": [
+        "This field is required."
+      ]
+    }
+  }
+}

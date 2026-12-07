@@ -1,0 +1,40 @@
+{
+  "variant": "split-http",
+  "case": "user-session",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/user",
+    "auth": "session frank",
+    "headers": {
+      "Origin": "http://frontend.test"
+    },
+    "cookies": [
+      "XSRF-TOKEN",
+      "sessionid"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "access-control-allow-origin": "http://frontend.test",
+      "access-control-allow-credentials": "true",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "id": 3,
+      "username": "frank",
+      "active_config": null,
+      "custom_connection_gateway": null,
+      "custom_connection_gateway_token": null,
+      "config_sync_token": "<sync-token>",
+      "is_pro": true,
+      "is_sponsor": false,
+      "github_username": "frank"
+    }
+  }
+}

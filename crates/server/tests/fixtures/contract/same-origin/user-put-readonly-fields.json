@@ -1,0 +1,34 @@
+{
+  "variant": "same-origin",
+  "case": "user-put-readonly-fields",
+  "note": "id and username are read-only; is_pro is computed",
+  "request": {
+    "method": "PUT",
+    "path": "/api/1/user",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": {
+      "id": 99,
+      "username": "renamed",
+      "is_pro": false
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "config_sync_token": [
+        "This field is required."
+      ]
+    }
+  }
+}

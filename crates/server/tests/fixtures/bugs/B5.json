@@ -1,0 +1,43 @@
+{
+  "id": "B5",
+  "title": "config_sync_token is writable and not unique",
+  "reproduced": true,
+  "observed": {
+    "steps": [
+      {
+        "request": {
+          "method": "PUT",
+          "path": "/api/1/user",
+          "auth": "bearer bob",
+          "body": {
+            "...": "bob's own fields",
+            "config_sync_token": "<alice-token>"
+          }
+        },
+        "status": 200,
+        "config_sync_token_now": "<alice-token>"
+      },
+      {
+        "request": {
+          "method": "GET",
+          "path": "/api/1/user",
+          "auth": "bearer alice's token"
+        },
+        "status": 200,
+        "username": "alice"
+      },
+      {
+        "request": {
+          "method": "GET",
+          "path": "/api/1/user",
+          "auth": "bearer bob's old token"
+        },
+        "status": 403
+      }
+    ]
+  },
+  "expected": {
+    "rule": "config_sync_token is read-only (ignored on PUT); tokens are unique; constant-time lookup"
+  },
+  "note": "Two users now share one token; TokenMiddleware's filter().first() picks one of them. Bob's old token is dead"
+}

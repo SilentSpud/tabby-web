@@ -1,0 +1,17 @@
+{
+  "variant": "same-origin",
+  "case": "social-login-no-slash",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/auth/social/login/oidc"
+  },
+  "response": {
+    "status": 301,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "location": "/api/1/auth/social/login/oidc/",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    }
+  }
+}

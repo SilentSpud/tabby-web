@@ -1,0 +1,38 @@
+{
+  "variant": "same-origin",
+  "case": "user-put-session-csrf",
+  "request": {
+    "method": "PUT",
+    "path": "/api/1/user",
+    "auth": "session frank",
+    "headers": {
+      "X-XSRF-TOKEN": "<csrf-token>"
+    },
+    "body": {
+      "custom_connection_gateway": "wss://x"
+    },
+    "cookies": [
+      "XSRF-TOKEN",
+      "sessionid"
+    ]
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "id": [
+        "This field is required."
+      ],
+      "config_sync_token": [
+        "This field is required."
+      ]
+    }
+  }
+}

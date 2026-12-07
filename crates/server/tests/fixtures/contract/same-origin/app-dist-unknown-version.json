@@ -1,0 +1,19 @@
+{
+  "variant": "same-origin",
+  "case": "app-dist-unknown-version",
+  "request": {
+    "method": "GET",
+    "path": "/app-dist/0.0.0/tabby-web-container/package.json"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    }
+  }
+}

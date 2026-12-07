@@ -1,0 +1,19 @@
+{
+  "variant": "same-origin",
+  "case": "app-dist-missing",
+  "request": {
+    "method": "GET",
+    "path": "/app-dist/1.0.187-nightly.1/tabby-web-container/nope.js"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    }
+  }
+}

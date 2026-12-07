@@ -1,0 +1,18 @@
+{
+  "id": "B11",
+  "title": "?auth_token= puts the sync token in URLs",
+  "reproduced": true,
+  "observed": {
+    "request": {
+      "method": "GET",
+      "path": "/api/1/configs?auth_token=<alice-token>"
+    },
+    "status": 200,
+    "referrer_policy": "same-origin"
+  },
+  "expected": {
+    "status": 200,
+    "rule": "still accepted; redacted from request logs; Referrer-Policy: same-origin"
+  },
+  "note": "The URL itself is the problem (proxy and access logs); gunicorn here logs no access lines, so the leak is shown by acceptance, not by a log line"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "B9",
+  "title": "GAMiddleware's logging.exception() call raises",
+  "reproduced": true,
+  "observed": {
+    "variant": "tabby-ga (GA_ID set, no route to Google)",
+    "request": {
+      "method": "GET",
+      "path": "/"
+    },
+    "status": 500
+  },
+  "expected": {
+    "status": 200,
+    "rule": "GA removed"
+  }
+}

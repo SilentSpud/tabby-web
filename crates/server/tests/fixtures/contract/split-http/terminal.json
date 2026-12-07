@@ -1,0 +1,26 @@
+{
+  "variant": "split-http",
+  "case": "terminal",
+  "request": {
+    "method": "GET",
+    "path": "/terminal"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html",
+      "content-security-policy": "frame-ancestors 'self' https://tabby.sh;",
+      "x-frame-options": "SAMEORIGIN",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "content-disposition": "inline; filename=\"terminal.html\""
+    },
+    "body_html": {
+      "title": null,
+      "length": 694,
+      "sha256": "365c89dbcd287f3accc87d4033b5f4345a5e8f4204553a357ac1d254de07ba1f"
+    }
+  }
+}

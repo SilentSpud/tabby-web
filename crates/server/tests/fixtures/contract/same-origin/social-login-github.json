@@ -1,0 +1,33 @@
+{
+  "variant": "same-origin",
+  "case": "social-login-github",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/auth/social/login/github/"
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "location": "https://github.com/login/oauth/authorize?client_id=gh-client&redirect_uri=http://tabby/api/1/auth/social/complete/github/&state=<state>&response_type=code&scope=read:user%2Cuser:email",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "cache-control": "max-age=0, no-cache, no-store, must-revalidate, private"
+    },
+    "set_cookie": [
+      {
+        "name": "sessionid",
+        "value": "<value>",
+        "attributes": {
+          "expires": "<date>",
+          "httponly": true,
+          "max-age": "1209600",
+          "path": "/",
+          "samesite": "Lax"
+        }
+      }
+    ]
+  }
+}

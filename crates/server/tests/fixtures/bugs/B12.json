@@ -1,0 +1,36 @@
+{
+  "id": "B12",
+  "title": "SameSite=None without Secure on http split deployments",
+  "reproduced": false,
+  "observed": {
+    "variant": "tabby-split-http (FRONTEND_URL=http://frontend.test)",
+    "set_cookie": [
+      {
+        "name": "XSRF-TOKEN",
+        "value": "<value>",
+        "attributes": {
+          "domain": "frontend.test",
+          "expires": "<date>",
+          "max-age": "31449600",
+          "path": "/",
+          "samesite": "Lax"
+        }
+      },
+      {
+        "name": "sessionid",
+        "value": "<value>",
+        "attributes": {
+          "domain": "frontend.test",
+          "expires": "<date>",
+          "httponly": true,
+          "max-age": "1209600",
+          "path": "/"
+        }
+      }
+    ]
+  },
+  "expected": {
+    "rule": "SameSite=None only with https; otherwise Lax"
+  },
+  "note": "Not as described: SESSION_COOKIE_SAMESITE = None makes Django omit the attribute, so browsers apply Lax. Both cookies get Domain=<frontend host>, which only works when the backend is under that host, i.e. same-site, where Lax is enough. Rust: Lax everywhere, Secure on https"
+}

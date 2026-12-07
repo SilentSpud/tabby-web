@@ -1,0 +1,38 @@
+{
+  "variant": "split-https",
+  "case": "providers-cors",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/auth/providers",
+    "headers": {
+      "Origin": "https://frontend.test"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "access-control-allow-origin": "https://frontend.test",
+      "access-control-allow-credentials": "true",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": [
+      {
+        "id": "github",
+        "name": "GitHub",
+        "icon": "github",
+        "cls": "btn-primary"
+      },
+      {
+        "id": "oidc",
+        "name": "SSO",
+        "icon": "openid",
+        "cls": "btn-info"
+      }
+    ]
+  }
+}

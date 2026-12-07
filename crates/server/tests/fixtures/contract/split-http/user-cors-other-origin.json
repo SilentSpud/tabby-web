@@ -1,0 +1,36 @@
+{
+  "variant": "split-http",
+  "case": "user-cors-other-origin",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/user",
+    "auth": "bearer alice",
+    "headers": {
+      "Origin": "https://evil.test",
+      "Authorization": "Bearer <alice-token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "access-control-allow-credentials": "true",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "id": 1,
+      "username": "alice",
+      "active_config": 1,
+      "custom_connection_gateway": null,
+      "custom_connection_gateway_token": null,
+      "config_sync_token": "<alice-token>",
+      "is_pro": true,
+      "is_sponsor": false,
+      "github_username": null
+    }
+  }
+}

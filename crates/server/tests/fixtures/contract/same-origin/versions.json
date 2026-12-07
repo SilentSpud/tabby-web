@@ -1,0 +1,35 @@
+{
+  "variant": "same-origin",
+  "case": "versions",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/versions"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "cache-control": "max-age=60"
+    },
+    "body": [
+      {
+        "version": "1.0.187-nightly.1",
+        "plugins": [
+          "tabby-core",
+          "tabby-settings",
+          "tabby-terminal",
+          "tabby-community-color-schemes",
+          "tabby-web",
+          "tabby-telnet",
+          "tabby-serial",
+          "tabby-ssh"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "variant": "same-origin",
+  "case": "logout-bearer",
+  "note": "Token requests never persist a session, so this is a no-op for the token",
+  "request": {
+    "method": "POST",
+    "path": "/api/1/auth/logout",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "POST, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "variant": "same-origin",
+  "case": "demo",
+  "request": {
+    "method": "GET",
+    "path": "/demo"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html",
+      "content-security-policy": "frame-ancestors 'self' https://tabby.sh;",
+      "x-frame-options": "ALLOW-FROM https://tabby.sh",
+      "vary": "Origin, Cookie",
+      "allow": "GET, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "content-disposition": "inline; filename=\"demo.html\""
+    },
+    "body_html": {
+      "title": null,
+      "length": 296,
+      "sha256": "574522ad3ae3b70b2cc7a360d40a16c814805b00af56ce5ba78ed88570de79f1"
+    }
+  }
+}

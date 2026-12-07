@@ -1,0 +1,43 @@
+{
+  "variant": "same-origin",
+  "case": "configs-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/configs",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, POST, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": [
+      {
+        "id": 1,
+        "name": "Alice main",
+        "content": "{\"theme\": \"dark\"}",
+        "last_used_with_version": "1.0.187-nightly.1",
+        "created_at": "<datetime>",
+        "modified_at": "<datetime>",
+        "user": 1
+      },
+      {
+        "id": 2,
+        "name": "Alice spare",
+        "content": "{}",
+        "last_used_with_version": null,
+        "created_at": "<datetime>",
+        "modified_at": "<datetime>",
+        "user": 1
+      }
+    ]
+  }
+}

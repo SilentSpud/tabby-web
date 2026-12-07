@@ -1,0 +1,27 @@
+{
+  "variant": "same-origin",
+  "case": "logout-session-no-csrf",
+  "request": {
+    "method": "POST",
+    "path": "/api/1/auth/logout",
+    "auth": "session frank",
+    "cookies": [
+      "XSRF-TOKEN",
+      "sessionid"
+    ]
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "POST, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "detail": "CSRF Failed: CSRF token missing or incorrect."
+    }
+  }
+}

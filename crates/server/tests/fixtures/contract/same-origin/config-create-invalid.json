@@ -1,0 +1,33 @@
+{
+  "variant": "same-origin",
+  "case": "config-create-invalid",
+  "request": {
+    "method": "POST",
+    "path": "/api/1/configs",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": [
+      "not",
+      "an",
+      "object"
+    ]
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, POST, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "non_field_errors": [
+        "Invalid data. Expected a dictionary, but got list."
+      ]
+    }
+  }
+}

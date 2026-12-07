@@ -1,0 +1,33 @@
+{
+  "variant": "same-origin",
+  "case": "config-create-unnamed",
+  "request": {
+    "method": "POST",
+    "path": "/api/1/configs",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": {}
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, POST, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "id": 5,
+      "name": "Unnamed config (<date>)",
+      "content": "{}",
+      "last_used_with_version": null,
+      "created_at": "<datetime>",
+      "modified_at": "<datetime>",
+      "user": 1
+    }
+  }
+}

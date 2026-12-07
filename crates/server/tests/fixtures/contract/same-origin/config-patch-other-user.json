@@ -1,0 +1,29 @@
+{
+  "variant": "same-origin",
+  "case": "config-patch-other-user",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/1/configs/3",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": {
+      "content": "{}"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "detail": "Not found."
+    }
+  }
+}

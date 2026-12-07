@@ -1,0 +1,25 @@
+{
+  "variant": "same-origin",
+  "case": "github-complete-connect",
+  "request": {
+    "method": "GET",
+    "path": "/api/1/auth/social/complete/github/?code=<code>&state=<state>",
+    "auth": "github callback",
+    "cookies": [
+      "XSRF-TOKEN",
+      "sessionid"
+    ]
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "location": "/",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "cache-control": "max-age=0, no-cache, no-store, must-revalidate, private"
+    }
+  }
+}

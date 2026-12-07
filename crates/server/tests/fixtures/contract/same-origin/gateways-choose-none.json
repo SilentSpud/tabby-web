@@ -1,0 +1,23 @@
+{
+  "variant": "same-origin",
+  "case": "gateways-choose-none",
+  "request": {
+    "method": "POST",
+    "path": "/api/1/gateways/choose",
+    "body": {}
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "POST, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "detail": "No connection gateways available."
+    }
+  }
+}

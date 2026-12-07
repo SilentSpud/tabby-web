@@ -1,0 +1,35 @@
+{
+  "variant": "same-origin",
+  "case": "config-patch",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/1/configs/1",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": {
+      "content": "{\"theme\": \"light\"}"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "id": 1,
+      "name": "Alice main",
+      "content": "{\"theme\": \"light\"}",
+      "last_used_with_version": "1.0.187-nightly.1",
+      "created_at": "<datetime>",
+      "modified_at": "<datetime>",
+      "user": 1
+    }
+  }
+}

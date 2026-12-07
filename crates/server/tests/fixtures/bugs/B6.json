@@ -1,0 +1,33 @@
+{
+  "id": "B6",
+  "title": "active_config accepts another user's config",
+  "reproduced": true,
+  "observed": {
+    "request": {
+      "method": "PUT",
+      "path": "/api/1/user",
+      "auth": "bearer bob",
+      "body": {
+        "...": "bob's own fields",
+        "active_config": 1
+      }
+    },
+    "note": "config 1 belongs to alice",
+    "status": 200,
+    "body": {
+      "id": 2,
+      "username": "bob",
+      "active_config": 1,
+      "custom_connection_gateway": null,
+      "custom_connection_gateway_token": null,
+      "config_sync_token": "<bob-token>",
+      "is_pro": true,
+      "is_sponsor": false,
+      "github_username": null
+    }
+  },
+  "expected": {
+    "status": 400,
+    "rule": "active_config must be one of the caller's configs"
+  }
+}

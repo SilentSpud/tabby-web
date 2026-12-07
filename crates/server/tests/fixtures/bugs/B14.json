@@ -1,0 +1,18 @@
+{
+  "id": "B14",
+  "title": "Generic OIDC login 404s: social-core 4.1.0's OpenIdConnectAuth has no backend name",
+  "reproduced": true,
+  "observed": {
+    "providers_lists_oidc": true,
+    "request": {
+      "method": "GET",
+      "path": "/api/1/auth/social/login/oidc/"
+    },
+    "status": 404
+  },
+  "expected": {
+    "status": 302,
+    "rule": "a working generic OIDC login; uid = userinfo sub"
+  },
+  "note": "OpenIdConnectAuth.name is '' in the locked 4.1.0, so social_django can't find 'oidc'. No database built from the lockfile holds oidc rows, so the Rust port has no legacy oidc uids to match"
+}

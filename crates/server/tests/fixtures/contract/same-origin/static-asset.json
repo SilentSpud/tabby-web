@@ -1,0 +1,23 @@
+{
+  "variant": "same-origin",
+  "case": "static-asset",
+  "note": "First script tag of index.html; the hash query string is the build id",
+  "request": {
+    "method": "GET",
+    "path": "/static/index.js?d7413492421fac310f31="
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/javascript; charset=\"utf-8\"",
+      "access-control-allow-origin": "*",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "cache-control": "max-age=60, public"
+    },
+    "body_bytes": {
+      "length": 727412,
+      "sha256": "b4cf4369f01b95d1d23b0c0db9504ce78e3c0b97fe8feb4ecbd6bfb9d20f4171"
+    }
+  }
+}

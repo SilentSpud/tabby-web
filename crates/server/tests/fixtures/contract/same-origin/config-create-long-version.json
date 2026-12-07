@@ -1,0 +1,32 @@
+{
+  "variant": "same-origin",
+  "case": "config-create-long-version",
+  "request": {
+    "method": "POST",
+    "path": "/api/1/configs",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": {
+      "name": "x",
+      "last_used_with_version": "9999999999999999999999999999999999999999"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, POST, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "last_used_with_version": [
+        "Ensure this field has no more than 32 characters."
+      ]
+    }
+  }
+}

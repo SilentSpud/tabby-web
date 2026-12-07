@@ -1,0 +1,28 @@
+{
+  "variant": "split-http",
+  "case": "preflight-user",
+  "request": {
+    "method": "OPTIONS",
+    "path": "/api/1/user",
+    "headers": {
+      "Origin": "http://frontend.test",
+      "Access-Control-Request-Method": "PUT",
+      "Access-Control-Request-Headers": "content-type,x-xsrf-token"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "x-frame-options": "DENY",
+      "access-control-allow-origin": "http://frontend.test",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "DELETE, GET, OPTIONS, PATCH, POST, PUT",
+      "access-control-allow-headers": "accept, accept-encoding, authorization, content-type, dnt, origin, user-agent, x-xsrf-token, x-requested-with",
+      "access-control-max-age": "86400",
+      "vary": "Origin",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    }
+  }
+}

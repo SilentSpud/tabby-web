@@ -1,0 +1,37 @@
+{
+  "variant": "same-origin",
+  "case": "config-create-user-ignored",
+  "note": "user is read-only: the row belongs to the caller",
+  "request": {
+    "method": "POST",
+    "path": "/api/1/configs",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    },
+    "body": {
+      "name": "Owned",
+      "user": 2
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json",
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, POST, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "id": 6,
+      "name": "Owned",
+      "content": "{}",
+      "last_used_with_version": null,
+      "created_at": "<datetime>",
+      "modified_at": "<datetime>",
+      "user": 1
+    }
+  }
+}

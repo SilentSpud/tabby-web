@@ -1,0 +1,47 @@
+[
+  {
+    "provider": "github",
+    "uid": "1005",
+    "username": "frank",
+    "user_id": 3,
+    "email": "frank@example.test",
+    "extra_data": {
+      "access_token": "<access_token>",
+      "auth_time": "<unix-seconds>",
+      "expires": null,
+      "id": 1005,
+      "login": "frank",
+      "token_type": "bearer"
+    }
+  },
+  {
+    "provider": "github",
+    "uid": "1006",
+    "username": "alice",
+    "user_id": 1,
+    "email": "alice@example.test",
+    "extra_data": {
+      "access_token": "<access_token>",
+      "auth_time": "<unix-seconds>",
+      "expires": null,
+      "id": 1006,
+      "login": "alice-gh",
+      "token_type": "bearer"
+    }
+  },
+  {
+    "provider": "github",
+    "uid": "1004",
+    "username": "frank",
+    "user_id": 3,
+    "email": "frank@example.test",
+    "extra_data": {
+      "access_token": "<access_token>",
+      "auth_time": "<unix-seconds>",
+      "expires": null,
+      "id": 1004,
+      "login": "carol-gh",
+      "token_type": "bearer"
+    }
+  }
+]

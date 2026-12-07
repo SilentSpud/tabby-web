@@ -1,0 +1,23 @@
+{
+  "variant": "same-origin",
+  "case": "config-delete-active",
+  "note": "Deleting the active config: active_config becomes null (SET_NULL)",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/1/configs/1",
+    "auth": "bearer alice",
+    "headers": {
+      "Authorization": "Bearer <alice-token>"
+    }
+  },
+  "response": {
+    "status": 204,
+    "headers": {
+      "x-frame-options": "DENY",
+      "vary": "Origin, Cookie",
+      "allow": "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    }
+  }
+}

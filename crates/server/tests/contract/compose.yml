@@ -1,0 +1,178 @@
+# Runs the Django backend in every configuration the contract covers, beside a GitHub stand-in and three gateway
+# admin ports. The network is internal: nothing here reaches the internet. See README.md.
+name: tabby-contract
+
+x-tabby: &tabby
+  image: tabby-web-django:contract
+  depends_on:
+    pki: { condition: service_completed_successfully }
+    github: { condition: service_started }
+  networks: [contract]
+  tmpfs: [/data]
+  volumes:
+    - pki:/pki:ro
+    - .:/contract:ro
+  # One worker so the per-process cache behaves the same on every request
+  command: ["/bin/sh", "-c", "cd /app && /venv/*/bin/python manage.py migrate -v0 && /venv/*/bin/python manage.py shell < /contract/seed.py && exec /venv/*/bin/gunicorn --workers 1 --bind 0.0.0.0:80"]
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/1/auth/providers"]
+    interval: 2s
+    retries: 60
+  environment: &env
+    DATABASE_URL: sqlite:////data/db.sqlite3
+    DJANGO_SECRET_KEY: contract-not-secret
+    REQUESTS_CA_BUNDLE: /pki/ca.pem
+    # Configured only so the button is listed: the locked social-core can't log in with it (B14)
+    SOCIAL_AUTH_OIDC_OIDC_ENDPOINT: http://oidc.invalid
+    SOCIAL_AUTH_OIDC_KEY: tabby-web
+    SOCIAL_AUTH_OIDC_SECRET: contract-secret
+    SOCIAL_AUTH_GITHUB_KEY: gh-client
+    SOCIAL_AUTH_GITHUB_SECRET: gh-secret
+    CONNECTION_GATEWAY_AUTH_CERTIFICATE: /pki/client.pem
+    CONNECTION_GATEWAY_AUTH_KEY: /pki/client.key
+    SEED_GATEWAYS: ""
+
+services:
+  pki:
+    image: alpine:3.20
+    volumes: [pki:/pki, ./pki.sh:/pki.sh:ro]
+    command: ["/bin/sh", "/pki.sh"]
+    # Outside the internal network: it needs the package mirror for openssl
+    network_mode: bridge
+
+  github:
+    image: python:3.12-alpine
+    depends_on: { pki: { condition: service_completed_successfully } }
+    volumes: [pki:/pki:ro, ./mocks:/mocks:ro]
+    command: ["python", "-u", "/mocks/github.py"]
+    networks:
+      contract:
+        aliases: [github.com, api.github.com]
+
+  gateway-selfsigned:
+    image: python:3.12-alpine
+    depends_on: { pki: { condition: service_completed_successfully } }
+    volumes: [pki:/pki:ro, ./mocks:/mocks:ro]
+    environment: { CERT: /pki/gateway-selfsigned.pem, KEY: /pki/gateway-selfsigned.key, MODE: ok }
+    command: ["python", "-u", "/mocks/gateway.py"]
+    networks: [contract]
+
+  gateway-trusted:
+    image: python:3.12-alpine
+    depends_on: { pki: { condition: service_completed_successfully } }
+    volumes: [pki:/pki:ro, ./mocks:/mocks:ro]
+    environment: { CERT: /pki/gateway-trusted.pem, KEY: /pki/gateway-trusted.key, MODE: ok }
+    command: ["python", "-u", "/mocks/gateway.py"]
+    networks:
+      contract:
+        # The certificate names gateway-trusted only; the other name must be refused and isn't (B4)
+        aliases: [gateway-wronghost]
+
+  gateway-hang:
+    image: python:3.12-alpine
+    depends_on: { pki: { condition: service_completed_successfully } }
+    volumes: [pki:/pki:ro, ./mocks:/mocks:ro]
+    environment: { CERT: /pki/gateway-selfsigned.pem, KEY: /pki/gateway-selfsigned.key, MODE: hang }
+    command: ["python", "-u", "/mocks/gateway.py"]
+    networks: [contract]
+
+  # Same-origin deployment, the default
+  tabby:
+    <<: *tabby
+
+  # Same as tabby, kept clean for the bug reproductions so contract cases can't skew them
+  tabby-bugs:
+    <<: *tabby
+
+  # Split deployment, frontend on https
+  tabby-split:
+    <<: *tabby
+    environment:
+      <<: *env
+      FRONTEND_URL: https://frontend.test
+      BACKEND_URL: https://tabby-split
+
+  # Split deployment over plain http (B12)
+  tabby-split-http:
+    <<: *tabby
+    environment:
+      <<: *env
+      FRONTEND_URL: http://frontend.test
+      BACKEND_URL: http://tabby-split-http
+
+  # The value docker-compose.yml ships (B2)
+  tabby-debug-false:
+    <<: *tabby
+    environment:
+      <<: *env
+      DEBUG: "False"
+
+  # Sponsors check with a minimum (B7, B8 caching)
+  tabby-sponsors:
+    <<: *tabby
+    environment:
+      <<: *env
+      GITHUB_ELIGIBLE_SPONSORSHIPS: eugeny
+      GITHUB_SPONSORS_MIN_PAYMENT: "5"
+
+  # Sponsors check without a minimum (B8)
+  tabby-sponsors-nomin:
+    <<: *tabby
+    environment:
+      <<: *env
+      GITHUB_ELIGIBLE_SPONSORSHIPS: eugeny
+
+  # Analytics on, with no route to Google (B9)
+  tabby-ga:
+    <<: *tabby
+    environment:
+      <<: *env
+      GA_ID: UA-000000-1
+      GA_DOMAIN: tabby.test
+
+  # Gateways: one untrusted, one trusted reached under the wrong name, no CA configured (B4)
+  tabby-gw:
+    <<: *tabby
+    environment:
+      <<: *env
+      SEED_GATEWAYS: gateway-selfsigned
+
+  tabby-gw-ca:
+    <<: *tabby
+    environment:
+      <<: *env
+      CONNECTION_GATEWAY_AUTH_CA: /pki/ca.pem
+      SEED_GATEWAYS: gateway-wronghost
+
+  # A gateway that accepts the connection and never answers (B13)
+  tabby-gw-hang:
+    <<: *tabby
+    environment:
+      <<: *env
+      SEED_GATEWAYS: gateway-hang
+
+  capture:
+    image: python:3.12-alpine
+    profiles: [capture]
+    networks: [contract]
+    volumes:
+      - .:/contract:ro
+      - ../fixtures:/fixtures
+    command: ["python", "-u", "/contract/capture.py"]
+
+  baseline:
+    build: { context: ., dockerfile: baseline.Dockerfile }
+    image: tabby-contract-baseline
+    profiles: [baseline]
+    networks: [contract]
+    volumes:
+      - .:/contract:ro
+      - ../../../app/tests/fixtures/baseline:/baseline
+    command: ["python", "-u", "/contract/baseline.py"]
+
+networks:
+  contract:
+    internal: true
+
+volumes:
+  pki:

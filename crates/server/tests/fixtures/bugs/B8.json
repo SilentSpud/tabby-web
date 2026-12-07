@@ -1,0 +1,28 @@
+{
+  "id": "B8",
+  "title": "Sponsor cache misses on False; no minimum makes /api/1/user fail",
+  "reproduced": true,
+  "observed": [
+    {
+      "variant": "tabby-sponsors",
+      "persona": "dave, no sponsorships",
+      "requests": "GET /api/1/user x3 within the 30 s cache window",
+      "statuses": [
+        200,
+        200,
+        200
+      ],
+      "graphql_calls": 6
+    },
+    {
+      "variant": "tabby-sponsors-nomin (eligible set, GITHUB_SPONSORS_MIN_PAYMENT unset)",
+      "persona": "erin, sponsors eugeny",
+      "status": 500
+    }
+  ],
+  "expected": {
+    "graphql_calls": 1,
+    "status": 200,
+    "rule": "cache both outcomes; the minimum defaults to 0"
+  }
+}

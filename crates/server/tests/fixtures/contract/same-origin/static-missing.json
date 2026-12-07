@@ -1,0 +1,23 @@
+{
+  "variant": "same-origin",
+  "case": "static-missing",
+  "request": {
+    "method": "GET",
+    "path": "/static/does-not-exist.js"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "text/html",
+      "x-frame-options": "DENY",
+      "vary": "Origin",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff"
+    },
+    "body_html": {
+      "title": "Not Found",
+      "length": 179,
+      "sha256": "5547992afdadb59737c5c0feb1a35dff294cd27145bf290c031737ecf8a2577d"
+    }
+  }
+}

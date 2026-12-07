@@ -241,7 +241,9 @@ Port the `social_core` pipeline that `settings.py` configures, per provider:
    logged in**, link to them (this is how Settings → "Connect a GitHub account" works) → else `associate_by_email`
    (exactly one user with that email; more than one is an error) → else create user with social_core's username
    rules (cleaned, max 150, uniquified with a hash suffix) → save/refresh `extra_data` (`access_token`, `login` for
-   GitHub, `id_token` for Auth0, `expires`, `token_type`, `auth_time`) → update `email`/`first_name`/`last_name`.
+   GitHub, `id_token` for Auth0, `expires`, `token_type`, `auth_time`) → update `first_name`/`last_name` (social_core
+   protects `email`, so a changed provider email never reaches `app_user`). Full rules, per provider, are in
+   `crates/server/tests/fixtures/oauth/social-core-rules.md`.
 4. Log in (cycle session id), redirect to `next` or `LOGIN_REDIRECT_URL` (`FRONTEND_URL` or `/`).
 
 #### Preventing duplicate accounts
@@ -252,7 +254,9 @@ some of the old rules are poor keys: Google stores the **email** unless `USE_UNI
 can change. The fix has five parts:
 
 1. **Canonical id going forward.** Each provider stores its immutable subject id: GitHub/GitLab numeric `id`,
-   Google `sub`, Microsoft Graph `id`, Azure AD tenant `oid`, Auth0 and generic OIDC `sub`.
+   Google `sub`, Microsoft Graph `id`, Azure AD tenant `sub`, Auth0 and generic OIDC `sub`. Azure AD keeps `sub`
+   rather than moving to `oid`: `sub` is what existing rows hold, and nothing maps one to the other. Generic OIDC has
+   no legacy rows at all, because it has never worked on the locked dependencies (B14).
 2. **Legacy lookup with rewrite.** Phase 0 records social_core's rule per backend from the version in
    `backend/poetry.lock`. At the callback, look up `(provider, canonical_uid)`. If that misses, look up
    `(provider, legacy_uid)` (for Google, the email). On a hit, rewrite that row's `uid` to the canonical id in the
@@ -305,14 +309,16 @@ for the Rust layout.
 
 ### 3.6 Bugs fixed during the port
 
-Found by reading the current code. Each fix is its own commit with the reason in the body. Phase 0 adds a failing
-fixture for each one it can reproduce, so the fix is proven rather than assumed. Frontend bugs are in §4.6.
+Found by reading the current code and confirmed in Phase 0: each row has a fixture in
+`crates/server/tests/fixtures/bugs/` holding what Django does (`observed`) and what Rust must do (`expected`). B3
+and B12 turned out not to be bugs as described; B14 and B15 were found by the capture. Each fix is its own commit
+with the reason in the body. Frontend bugs are in §4.6.
 
 | # | Bug today | Fix |
 | --- | --- | --- |
 | B1 | `/app-dist/<version>/<path>` joins raw URL segments onto local storage, so `..` segments sent by a client that doesn't normalise paths (`curl --path-as-is`) can likely read files outside `APP_DIST_STORAGE`. Phase 0 confirms | Reject `..`, absolute paths, backslashes and NUL in both segments; canonicalise and check the prefix before opening |
 | B2 | `DEBUG = bool(os.getenv("DEBUG"))`: the shipped compose file's `DEBUG=False` turns debug **on** | Parse `1/true/yes/on`; release note |
-| B3 | `SOCIAL_AUTH_ALLOWED_REDIRECT_HOSTS = ["*"]`: `next` can send users anywhere after login (open redirect) | Relative paths and `FRONTEND_URL`/`BACKEND_URL` hosts only |
+| ~~B3~~ | **Not a bug** (Phase 0): social_core compares hosts literally, so `["*"]` allows no extra host and an outside `next` falls back to `/` | Keep that rule: relative paths, this host, `FRONTEND_URL`/`BACKEND_URL` hosts |
 | B4 | Gateway admin TLS uses `Purpose.CLIENT_AUTH`, so the gateway certificate isn't verified unless `CONNECTION_GATEWAY_AUTH_CA` is set, and the hostname is never checked. Anyone on the path can impersonate a gateway and collect auth tokens | Verify against the CA file if given, otherwise system roots, with hostname checks. `CONNECTION_GATEWAY_TLS_INSECURE=1` keeps old setups running, with a startup warning. Release note |
 | B5 | `config_sync_token` is writable through `PUT /api/1/user`, isn't unique, and is compared with `filter().first()` | Read-only in the user API; "Regenerate" in Settings and admin; unique index (the migration regenerates any collisions first); constant-time compare |
 | B6 | `PUT /api/1/user` accepts any config id as `active_config`, including other users' | Ownership check (AGENTS.md: every queryset scoped to the owner) |
@@ -321,8 +327,10 @@ fixture for each one it can reproduce, so the fix is proven rather than assumed.
 | B9 | `GAMiddleware` calls `logging.exception()` with no message, which itself raises inside the `except` | GA (Universal Analytics, shut down 2023) removed |
 | B10 | `associate_by_email` trusts unverified provider emails: duplicates when it misses, takeover when it matches the wrong person | §3.4, verified emails only |
 | B11 | `?auth_token=` puts the sync token in access logs and `Referer` headers | Still accepted for desktop compatibility, but redacted from request logs; `Referrer-Policy: same-origin` everywhere |
-| B12 | With an `http://` `FRONTEND_URL`, cookies get `SameSite=None` without `Secure`, which browsers reject, so split deployments over http can't log in | `SameSite=None` only with https; otherwise `Lax` and a startup warning |
-| B13 | `gateways/choose` has no timeout and `print`s errors to stdout | 5 s timeout per gateway, `tracing` warning without secrets |
+| ~~B12~~ | **Not as described** (Phase 0): `SESSION_COOKIE_SAMESITE = None` makes Django omit the attribute, so browsers apply `Lax`. Cookies get `Domain=<frontend host>`, which only works same-site, where `Lax` is enough | `SameSite=Lax` everywhere, `Secure` on https; startup warning when the backend isn't under the cookie domain |
+| B13 | A gateway that accepts TLS and never answers costs about 20 s (the websockets open timeout), then a 500, because `TimeoutError` isn't the `ConnectionError` the loop catches, so the other gateways are never tried. Errors are `print`ed | 5 s timeout per gateway, any failure moves on to the next, 503 when none answer, `tracing` warning without secrets |
+| B14 | Generic OIDC (`oidc`) is listed as a login button but 404s: `OpenIdConnectAuth` has no backend name in the locked social-core 4.1.0 | Working OIDC login (§3.4); no legacy rows to match |
+| B15 | Connecting a second GitHub account (Settings allows it, and B10 can do it too) makes every `/api/1/user` a 500: `social_auth.get(provider="github")` raises `MultipleObjectsReturned` | Sponsor check across all GitHub links; `github_username` from the oldest; Settings shows each link with a Disconnect button |
 
 ### 3.7 Admin: web admin zone and CLI on one service layer
 
@@ -613,16 +621,19 @@ The order keeps each phase shippable and reversible. The backend moves first **w
 served as static files**, since the REST API is identical; then the Leptos UI replaces Angular on a backend
 that's already proven in production.
 
-### Phase 0 — Contract capture (1–2 days)
+### Phase 0 — Contract capture (done)
 
-- Run the current stack locally (SQLite, a local OIDC provider such as Dex or Keycloak, a GitHub OAuth app if
-  available).
-- Record golden request/response pairs for every route in §1.1 into `crates/server/tests/fixtures/contract/`:
-  status, cookies, CSP, XFO, CORS, bodies. Cover anonymous, session and bearer requests, plus 400, 403, 404, 503.
-- Add a failing fixture for every bug in §3.6 that can be reproduced (B1 first).
-- Capture the look-and-feel baseline from the Angular build.
-- Write down social_core's `uid` and `extra_data` rules per provider from the version in `poetry.lock` (§3.4).
-- Branches: `docs/rust-leptos-migration-plan` (this document), then `test/contract-fixtures`.
+Branch `test/contract-fixtures`. The harness is `crates/server/tests/contract/` (Docker only; see its README).
+
+- The shipped Docker image runs in eleven configurations on an internal network. A GitHub stand-in serves OAuth,
+  `/user` and the sponsors query, and two gateway stand-ins cover the admin port. There's no Dex: generic OIDC
+  can't log in on this version (B14), so GitHub carries every session flow.
+- 104 request/response fixtures across same-origin, split-https and split-http, under
+  `crates/server/tests/fixtures/contract/`. They cover anonymous, session, bearer and query-token requests, CSRF,
+  CORS preflight, logins (new, returning, email match, connect, conflict), plus 400, 403, 404, 500 and 503.
+- Fifteen bug fixtures for §3.6: thirteen reproduce (including the new B14 and B15); B3 and B12 were corrected.
+- `social-core-rules.md` and `social-rows.json` record the uid and `extra_data` rules (§3.4).
+- Twelve screenshots of the Angular UI (desktop and mobile) in `crates/app/tests/fixtures/baseline/`.
 
 ### Phase 1 — Rust backend serving the Angular UI (2–4 weeks)
 

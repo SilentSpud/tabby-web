@@ -1,0 +1,22 @@
+{
+  "id": "B10",
+  "title": "associate_by_email trusts an unverified provider email",
+  "reproduced": true,
+  "observed": {
+    "persona": "mallory: GitHub account whose public, unverified email is alice@example.test",
+    "request": {
+      "method": "GET",
+      "path": "/api/1/configs",
+      "auth": "session from mallory's GitHub login"
+    },
+    "status": 200,
+    "config_names_visible": [
+      "Alice main",
+      "Alice spare"
+    ]
+  },
+  "expected": {
+    "logged_in_as": "a new user, or refused",
+    "rule": "associate only on a verified email (\u00a73.4)"
+  }
+}
