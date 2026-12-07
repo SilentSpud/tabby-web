@@ -108,7 +108,7 @@ jobs:
           tool: cargo-leptos@0.3.13
       - run: bun install --frozen-lockfile && bun run build
         working-directory: bridge
-      - run: cargo leptos build --release --cargo-locked
+      - run: cargo leptos build --release --split --cargo-locked
 
   # The Django and Angular lints go when Phase 3 deletes backend/ and frontend/
   frontend-lint:
