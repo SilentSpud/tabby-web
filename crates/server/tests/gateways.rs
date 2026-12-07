@@ -183,6 +183,45 @@ async fn hands_out_a_token_the_gateway_received() {
 }
 
 #[tokio::test]
+async fn b4_self_signed_gateway_without_ca_is_refused() {
+    let expected = &fixture("B4")["expected"];
+    let (rogue, clients) = (ca("rogue"), ca("client CA"));
+    let (port, mut rx) = gateway(&rogue, &["localhost"], &clients, Behaviour::Answer).await;
+    let env = files(&clients, &rogue);
+    // No CONNECTION_GATEWAY_AUTH_CA: system roots, which don't know this certificate
+    let (router, _db) = app(&env, false, false, &[("localhost", port)]).await;
+    let (status, body) = choose(&router).await;
+    assert_eq!(status.as_u16(), expected["status"]);
+    assert_eq!(body, expected["body"]);
+    assert!(received(&mut rx).await.is_none(), "the token reached an unverified gateway");
+}
+
+#[tokio::test]
+async fn b4_wrong_hostname_is_refused() {
+    let expected = &fixture("B4")["expected"];
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    // Trusted CA, but the certificate names gateway-trusted and the gateway is reached as 127.0.0.1
+    let (port, mut rx) = gateway(&pki, &["gateway-trusted"], &clients, Behaviour::Answer).await;
+    let env = files(&clients, &pki);
+    let (router, _db) = app(&env, true, false, &[("127.0.0.1", port)]).await;
+    let (status, body) = choose(&router).await;
+    assert_eq!(status.as_u16(), expected["status"]);
+    assert_eq!(body, expected["body"]);
+    assert!(received(&mut rx).await.is_none(), "the token reached a gateway with the wrong name");
+}
+
+#[tokio::test]
+async fn b4_insecure_escape_hatch_keeps_old_setups_working() {
+    let (rogue, clients) = (ca("self-signed"), ca("client CA"));
+    let (port, mut rx) = gateway(&rogue, &["gateway-selfsigned"], &clients, Behaviour::Answer).await;
+    let env = files(&clients, &rogue);
+    let (router, _db) = app(&env, false, true, &[("127.0.0.1", port)]).await;
+    let (status, body) = choose(&router).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(received(&mut rx).await.unwrap()["token"], body["auth_token"]);
+}
+
+#[tokio::test]
 async fn gateway_without_client_certificate_is_refused_by_the_gateway() {
     let (pki, clients, other) = (ca("gateway CA"), ca("client CA"), ca("another client CA"));
     let (port, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
