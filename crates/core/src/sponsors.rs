@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use moka::future::Cache;
-use sea_orm::DatabaseConnection;
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use crate::entities::user;
@@ -71,7 +71,7 @@ impl Sponsors {
     }
 
     /// Every sponsorship across all of the user's GitHub links (B15), cached for 30 s.
-    pub async fn sponsorships(&self, db: &DatabaseConnection, user_id: i64) -> CoreResult<Arc<Vec<Sponsorship>>> {
+    pub async fn sponsorships<C: ConnectionTrait>(&self, db: &C, user_id: i64) -> CoreResult<Arc<Vec<Sponsorship>>> {
         self.cache
             .try_get_with(user_id, async {
                 let mut all = Vec::new();
@@ -147,11 +147,11 @@ pub fn qualifies(sponsorships: &[Sponsorship], accounts: &[String], min_monthly_
 }
 
 /// `/api/1/user`'s `is_pro`, `is_sponsor` and `github_username`, against GitHub.
-pub async fn check(db: &DatabaseConnection, user: &user::Model) -> CoreResult<SponsorStatus> {
+pub async fn check<C: ConnectionTrait>(db: &C, user: &user::Model) -> CoreResult<SponsorStatus> {
     check_with(db, Sponsors::shared(), user).await
 }
 
-pub async fn check_with(db: &DatabaseConnection, sponsors: &Sponsors, user: &user::Model) -> CoreResult<SponsorStatus> {
+pub async fn check_with<C: ConnectionTrait>(db: &C, sponsors: &Sponsors, user: &user::Model) -> CoreResult<SponsorStatus> {
     let resolution = roles::resolve_with(db, sponsors, Some(user)).await?;
     let github_username = github_links(db, user.id).await?.into_iter().next().and_then(|l| l.login);
     Ok(SponsorStatus {

@@ -444,3 +444,65 @@ async fn audit_filters() {
     let future = util::now() + chrono::Duration::hours(1);
     assert_eq!(by(AuditFilter { since: Some(future), ..Default::default() }).await, 0);
 }
+
+async fn role(db: &DatabaseConnection, name: &str, max: Option<u32>) -> crate::roles::role::Model {
+    add_role(db, &Actor::cli(), crate::roles::RoleFields { name: name.into(), max_connections: max, ..Default::default() })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn role_changes_are_audited() {
+    use crate::roles::{Reason, RoleFields, RuleKind};
+    let db = setup().await;
+    let cli = Actor::cli();
+    let everyone = role(&db, "Everyone", Some(3)).await;
+    assert!(everyone.is_default, "the first role is the default");
+    let power = role(&db, "Power", Some(20)).await;
+    let fields = RoleFields { name: "Power users".into(), max_connections: Some(30), ..Default::default() };
+    edit_role(&db, &cli, power.id, fields.clone()).await.unwrap();
+    edit_role(&db, &cli, power.id, fields).await.unwrap();
+    let rule = add_role_rule(&db, &cli, power.id, RuleKind::Staff).await.unwrap();
+    let bob = add_user(&db, "bob", "").await;
+    assert!(grant_role(&db, &cli, bob.id, power.id).await.unwrap());
+    assert!(!grant_role(&db, &cli, bob.id, power.id).await.unwrap());
+
+    let roles = user_roles(&db, bob.id).await.unwrap();
+    assert_eq!(roles.resolution.connection_limit, Some(30));
+    assert_eq!(roles.resolution.roles[1].reasons, [Reason::Grant { granted_by: "cli".into() }]);
+
+    assert!(revoke_role(&db, &cli, bob.id, power.id).await.unwrap());
+    assert!(!revoke_role(&db, &cli, bob.id, power.id).await.unwrap());
+    remove_role_rule(&db, &cli, rule.id).await.unwrap();
+    remove_role(&db, &cli, power.id).await.unwrap();
+    assert!(matches!(remove_role(&db, &cli, everyone.id).await, Err(CoreError::Invalid(_))));
+
+    let actions: Vec<String> = audit_rows(&db).await.into_iter().map(|r| r.action).collect();
+    assert_eq!(
+        actions,
+        ["role.add", "role.add", "role.edit", "role.rule_add", "role.grant", "role.revoke", "role.rule_remove", "role.remove"]
+    );
+    let edit = audit_rows(&db).await.into_iter().find(|r| r.action == "role.edit").unwrap();
+    let detail: serde_json::Value = serde_json::from_str(&edit.detail).unwrap();
+    assert_eq!(detail["max_connections"], serde_json::json!({"old": 20, "new": 30}));
+    assert!(audit_rows(&db).await.iter().all(|r| r.actor_kind == "cli"));
+}
+
+#[tokio::test]
+async fn staff_grant_but_only_superusers_define_roles() {
+    use crate::roles::RoleFields;
+    let db = setup().await;
+    let admin = add_user(&db, "admin", "").await;
+    let staff = staff_actor(&admin);
+    let fields = RoleFields { name: "Mine".into(), ..Default::default() };
+    assert!(matches!(add_role(&db, &staff, fields).await, Err(CoreError::Forbidden)));
+    let power = role(&db, "Power", None).await;
+    assert!(matches!(edit_role(&db, &staff, power.id, RoleFields::default()).await, Err(CoreError::Forbidden)));
+    assert!(matches!(remove_role(&db, &staff, power.id).await, Err(CoreError::Forbidden)));
+    let bob = add_user(&db, "bob", "").await;
+    assert!(grant_role(&db, &staff, bob.id, power.id).await.unwrap());
+    let grant = crate::roles::grant::Entity::find_by_id((bob.id, power.id)).one(&db).await.unwrap().unwrap();
+    assert_eq!(grant.granted_by, "admin");
+    let row = audit_rows(&db).await.pop().unwrap();
+    assert_eq!((row.action.as_str(), row.actor_id), ("role.grant", Some(admin.id)));
+}
