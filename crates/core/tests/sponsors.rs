@@ -98,6 +98,37 @@ async fn b7_each_sponsorship_counts_on_its_own() {
 }
 
 #[tokio::test]
+async fn b8_false_is_cached_too() {
+    let expected = &fixture("B8")["expected"];
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(page(&[], None))
+        .expect(expected["graphql_calls"].as_u64().unwrap())
+        .mount(&server)
+        .await;
+    let db = setup(&[("GITHUB_ELIGIBLE_SPONSORSHIPS", "eugeny"), ("GITHUB_SPONSORS_MIN_PAYMENT", "5")]).await;
+    let dave = user_with_github(&db, "dave", &[("dave", "dave-token")]).await;
+    let sponsors = Sponsors::new(&server.uri());
+    for _ in 0..3 {
+        let status = check_with(&db, &sponsors, &dave).await.unwrap();
+        assert!(!status.is_sponsor && !status.is_pro);
+    }
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn b8_minimum_defaults_to_zero() {
+    let expected = &fixture("B8")["expected"];
+    assert_eq!(expected["status"], 200);
+    let server = MockServer::start().await;
+    github("erin-token", &[("eugeny", 1)], &server).await;
+    let db = setup(&[("GITHUB_ELIGIBLE_SPONSORSHIPS", "eugeny")]).await;
+    let erin = user_with_github(&db, "erin", &[("erin", "erin-token")]).await;
+    let status = check_with(&db, &Sponsors::new(&server.uri()), &erin).await.unwrap();
+    assert!(status.is_sponsor && status.is_pro);
+}
+
+#[tokio::test]
 async fn pages_of_100_and_failures() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -129,3 +160,14 @@ async fn pages_of_100_and_failures() {
     server.verify().await;
 }
 
+#[tokio::test]
+async fn no_sponsor_rule_never_calls_github() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(page(&[], None)).expect(0).mount(&server).await;
+    let db = setup(&[]).await;
+    let dave = user_with_github(&db, "dave", &[("dave", "dave-token")]).await;
+    let status = check_with(&db, &Sponsors::new(&server.uri()), &dave).await.unwrap();
+    assert!(status.is_pro && !status.is_sponsor);
+    assert_eq!(status.github_username.as_deref(), Some("dave"));
+    server.verify().await;
+}
