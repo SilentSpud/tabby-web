@@ -1,0 +1,4 @@
+# Cases that needed both the OAuth login and /api/1/user (merge)
+user-session
+user-session-email-match
+# user-session-returning: frank's gateway saved in an earlier user-put step (B5), so it is no longer null
