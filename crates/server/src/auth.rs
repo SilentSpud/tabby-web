@@ -4,7 +4,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use http::request::Parts;
 use http::{Method, header};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::EntityTrait;
 use tabby_core::entities::user;
 
 use crate::AppState;
@@ -50,7 +50,7 @@ pub async fn layer(State(state): State<AppState>, mut req: Request, next: Next) 
     let session = req.extensions().get::<Session>().cloned().unwrap_or_default();
     let mut auth = Auth::Anonymous;
     if let Some(t) = token(&req).filter(|t| !t.is_empty()) {
-        match user::Entity::find().filter(user::Column::ConfigSyncToken.eq(t)).one(&state.db).await {
+        match tabby_core::users::find_by_sync_token(&state.db, &t).await {
             Ok(Some(u)) if u.is_active => auth = Auth::Token(u),
             Ok(_) => {}
             Err(e) => tracing::error!("token lookup failed: {e}"),

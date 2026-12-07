@@ -1,4 +1,4 @@
-//! `/api/1/user`: the caller's profile.
+//! `/api/1/user`: the caller's profile. `config_sync_token` is read-only (B5).
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -80,7 +80,7 @@ async fn retrieve(State(state): State<AppState>, auth: Auth, headers: HeaderMap)
     Ok(res)
 }
 
-/// Takes the whole object the frontend sends but writes only the editable fields.
+/// Takes the whole object the frontend sends but writes only the three editable fields.
 async fn update(
     State(state): State<AppState>,
     auth: Auth,
@@ -94,7 +94,6 @@ async fn update(
         active_config: f.pk("active_config"),
         custom_connection_gateway: f.char("custom_connection_gateway", GATEWAY_MAX, true, true),
         custom_connection_gateway_token: f.char("custom_connection_gateway_token", GATEWAY_MAX, true, true),
-        config_sync_token: f.char("config_sync_token", GATEWAY_MAX, false, false).flatten(),
     };
     f.finish()?;
     let user = users::update_profile(&state.db, user, update).await?;
