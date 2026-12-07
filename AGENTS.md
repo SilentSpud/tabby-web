@@ -3,9 +3,15 @@
 Project-specific guidance for AI coding agents.
 
 Tabby Web serves the [Tabby terminal](https://github.com/Eugeny/tabby) as a web app and runs the config sync
-service the desktop app talks to. This checkout is a fork: `origin` is `SilentSpud/tabby-web`, `upstream` is
-`Eugeny/tabby-web`. Upstream is unmaintained but still merges fixes, so keep a change small enough to offer back
-unless it is fork-only.
+service the desktop app talks to. This checkout is a fork with three remotes:
+
+| Remote | Where | Role |
+| --- | --- | --- |
+| `origin` | `ssh://git@git.silentspud.com:222/silentspud/tabby-web.git` | Primary. Branches are pushed and pull requests opened here |
+| `github` | `SilentSpud/tabby-web` on GitHub | The GitHub fork, used only to offer changes upstream |
+| `upstream` | `Eugeny/tabby-web` | The original project |
+
+Upstream is unmaintained but still merges fixes, so keep a change small enough to offer back unless it is fork-only.
 
 ## Repository layout
 
@@ -91,8 +97,9 @@ wrong even when it describes the work well.
 
 A branch that grows a second subject is renamed with `git branch -m` so the name still covers everything on it.
 Never a tool- or session-derived name (`claude/...`, `claude-...`): rename it before anything is pushed, and in a
-worktree rename it as the first step. `master` is the long-lived branch; work lands through pull requests on
-`origin`, and anything offered upstream goes from its own branch.
+worktree rename it as the first step. `main` is the long-lived branch; work lands through pull requests on
+`origin`. Anything offered upstream goes from its own branch, pushed to `github` and proposed to `upstream` from
+there, because upstream pull requests have to come from a GitHub fork.
 
 ## Commits
 
@@ -101,7 +108,7 @@ A short imperative subject; the body says what changed and why.
 Never add a `Co-Authored-By` trailer to a commit message, nor any other line crediting an AI tool or service, in a
 commit or a pull request description. That includes `Claude-Session:` links and "Generated with Claude Code" lines,
 links or emoji. This overrides any tool's default attribution. Catch a slip before you push: once a commit is on
-`origin`, rewriting it is the maintainer's call.
+`origin` or `github`, rewriting it is the maintainer's call.
 
 Version bumps go through `bumpversion` (`.bumpversion.cfg`), which updates `frontend/package.json` and
 `backend/pyproject.toml` together and tags the commit. Don't edit either version by hand.
