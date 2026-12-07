@@ -1,0 +1,19 @@
+# Web pages, sessions, CSRF, token auth, CORS and headers (feat/rust-backend foundation)
+index-root
+index-login
+index-app
+index-about
+index-about-features
+static-missing
+not-found
+not-found-api
+logout-anonymous
+logout-bearer
+logout-session-no-csrf
+logout-session-csrf
+split-https/preflight-user
+split-https/preflight-disallowed-header
+split-http/preflight-user
+split-http/preflight-disallowed-header
+# terminal, demo: tabby.sh leaves frame-ancestors unless ALLOW_TABBY_SH_EMBED (plan §3.8), and /demo sends SAMEORIGIN
+# static-asset: built frontend not present in tests; WhiteNoise's `access-control-allow-origin: *` is dropped
