@@ -311,6 +311,9 @@ async fn user(db: &DatabaseConnection, actor: &Actor, cmd: UserCmd, json: bool) 
                 d.custom_connection_gateway.as_deref().unwrap_or("-"),
                 if d.has_custom_gateway_token { " (with token)" } else { "" }
             );
+            let names: Vec<&str> = d.roles.iter().map(|r| r.role.name.as_str()).collect();
+            let limit = d.connection_limit.map_or_else(|| "unlimited".to_owned(), |n| format!("{n} connections"));
+            println!("roles        {} ({limit}; `tabby role explain` says why)", names.join(", "));
             println!("\nsocial links");
             table(
                 &["ID", "PROVIDER", "UID", "LINKED"],

@@ -194,14 +194,18 @@ async fn delete_removes_what_the_user_owns() {
     add_config(&db, other.id, "Default").await;
     set_user(&db, &u, |am| am.active_config_id = Set(Some(c.id))).await;
     add_social(&db, u.id, "github", "1").await;
+    let power = role(&db, "Power", None).await;
+    grant_role(&db, &Actor::cli(), u.id, power.id).await.unwrap();
+    grant_role(&db, &Actor::cli(), other.id, power.id).await.unwrap();
 
     delete_user(&db, &Actor::cli(), u.id).await.unwrap();
     assert!(user::Entity::find_by_id(u.id).one(&db).await.unwrap().is_none());
     assert_eq!(config::Entity::find().count(&db).await.unwrap(), 1);
     assert_eq!(social_auth::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(crate::roles::grant::Entity::find().count(&db).await.unwrap(), 1, "erin keeps hers");
     let rows = audit_rows(&db).await;
-    assert_eq!(rows[0].action, "user.delete");
-    assert!(rows[0].detail.contains("\"dave\""));
+    let row = rows.iter().find(|r| r.action == "user.delete").unwrap();
+    assert!(row.detail.contains("\"dave\"") && row.detail.contains("\"role_grants\":1"));
     assert!(matches!(delete_user(&db, &Actor::cli(), u.id).await, Err(CoreError::NotFound)));
 }
 
@@ -470,6 +474,9 @@ async fn role_changes_are_audited() {
     let roles = user_roles(&db, bob.id).await.unwrap();
     assert_eq!(roles.resolution.connection_limit, Some(30));
     assert_eq!(roles.resolution.roles[1].reasons, [Reason::Grant { granted_by: "cli".into() }]);
+    let detail = get_user(&db, bob.id).await.unwrap();
+    assert_eq!(detail.roles.iter().map(|r| r.role.name.as_str()).collect::<Vec<_>>(), ["Everyone", "Power users"]);
+    assert_eq!(detail.connection_limit, Some(30));
 
     assert!(revoke_role(&db, &cli, bob.id, power.id).await.unwrap());
     assert!(!revoke_role(&db, &cli, bob.id, power.id).await.unwrap());
