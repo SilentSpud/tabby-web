@@ -150,7 +150,6 @@ SOCIAL_AUTH_GITHUB_SCOPE = ["read:user", "user:email"]
 SOCIAL_AUTH_AUTH0_SCOPE = ["openid", "profile", "email"]
 SOCIAL_AUTH_AUTH0_EXTRA_DATA = ["id_token"]
 # Auth0 uses RS256 for ID tokens
-SOCIAL_AUTH_ALLOWED_REDIRECT_HOSTS = ["*"]
 SOCIAL_AUTH_PIPELINE = (
     "social_core.pipeline.social_auth.social_details",
     "social_core.pipeline.social_auth.social_uid",
@@ -273,3 +272,7 @@ if FRONTEND_URL:
         CSRF_COOKIE_SECURE = True
 else:
     LOGIN_REDIRECT_URL = '/'
+
+# social_core matches these literally ("*" is no wildcard) and always allows the request's own host,
+# so a split deployment must list the frontend for ?next= to reach it
+SOCIAL_AUTH_ALLOWED_REDIRECT_HOSTS = [urlparse(url).netloc for url in (FRONTEND_URL, BACKEND_URL) if url]
