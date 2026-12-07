@@ -277,4 +277,5 @@ details > summary { cursor: pointer; color: var(--link); margin: .25rem 0; }
   .adm-main { padding: 1rem; }
   .adm-search { width: 100%; }
   .adm-grid { grid-template-columns: 1fr; }
+  .adm-table { display: block; overflow-x: auto; white-space: nowrap; }
 }

@@ -19,7 +19,11 @@ pub fn Fa(i: Icon, #[prop(optional)] class: &'static str) -> impl IntoView {
 /// A modal on the native `<dialog>`: Esc and a backdrop click close it. The body only exists while open, so each
 /// opening starts from fresh state.
 #[component]
-pub fn Dialog(open: RwSignal<bool>, #[prop(optional)] class: &'static str, children: ChildrenFn) -> impl IntoView {
+pub fn Dialog(
+    open: RwSignal<bool>,
+    #[prop(optional)] class: &'static str,
+    children: ChildrenFn,
+) -> impl IntoView {
     let node = NodeRef::<leptos::html::Dialog>::new();
     #[cfg(feature = "hydrate")]
     Effect::new(move |_| {
@@ -37,7 +41,9 @@ pub fn Dialog(open: RwSignal<bool>, #[prop(optional)] class: &'static str, child
         #[cfg(feature = "hydrate")]
         {
             use leptos::wasm_bindgen::JsCast;
-            let on_self = ev.target().zip(node.get()).is_some_and(|(t, d)| t.unchecked_ref::<web_sys::Element>() == d.unchecked_ref::<web_sys::Element>());
+            let on_self = ev.target().zip(node.get()).is_some_and(|(t, d)| {
+                t.unchecked_ref::<web_sys::Element>() == d.unchecked_ref::<web_sys::Element>()
+            });
             if on_self {
                 open.set(false);
             }
@@ -62,7 +68,11 @@ pub fn DialogHeader(children: Children) -> impl IntoView {
 
 /// A dropdown on the `popover` attribute: no script needed to open, close or dismiss it.
 #[component]
-pub fn Menu(id: &'static str, #[prop(into)] label: Signal<String>, children: Children) -> impl IntoView {
+pub fn Menu(
+    id: &'static str,
+    #[prop(into)] label: Signal<String>,
+    children: Children,
+) -> impl IntoView {
     view! {
         <button class="btn btn-semi menu-toggle" popovertarget=id style=format!("anchor-name: --{id}")>
             <span>{move || label.get()}</span>
