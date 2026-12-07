@@ -105,7 +105,6 @@ pub enum UserCmd {
         #[arg(long)]
         check: bool,
     },
-    // ROLES HOOK (area C): `user roles <user>` could print `core::roles` resolution; grants live under `role`
 }
 
 #[derive(Subcommand)]
