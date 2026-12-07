@@ -1,5 +1,5 @@
-//! The Angular build's pages and assets (plan §3.8, Phase 1).
-use std::path::PathBuf;
+//! Pages outside the Leptos UI: the two Tabby embeds and the `/go/` links (plan §3.8).
+use std::path::Path as FsPath;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -7,8 +7,6 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tabby_core::config::Settings;
-use tower_http::services::ServeDir;
-use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::AppState;
 
@@ -22,9 +20,6 @@ const HARDLINKS: &[(&str, &str)] = &[
 ];
 
 pub struct WebAssets {
-    pub root: PathBuf,
-    /// `index.html` with `{{backendURL}}` filled in once at startup.
-    pub index: Option<String>,
     pub terminal: Option<String>,
     pub demo: Option<String>,
     /// `Content-Security-Policy` for the pages Tabby embeds.
@@ -32,8 +27,8 @@ pub struct WebAssets {
 }
 
 impl WebAssets {
-    pub fn load(settings: &Settings) -> Self {
-        let root = settings.frontend_build_dir.clone();
+    /// Reads `terminal.html` and `demo.html` from the Leptos site root (copied there from `public/`).
+    pub fn load(settings: &Settings, root: &FsPath) -> Self {
         let read = |name: &str| {
             let text = std::fs::read_to_string(root.join(name));
             if text.is_err() {
@@ -41,14 +36,12 @@ impl WebAssets {
             }
             text.ok()
         };
-        let backend = settings.backend_url.as_ref().map(|u| u.as_str().trim_end_matches('/').to_owned());
-        let index = read("index.html").map(|html| html.replace("{{backendURL}}", backend.as_deref().unwrap_or("")));
         let frame_policy = if settings.allow_tabby_sh_embed {
             "frame-ancestors 'self' https://tabby.sh;".to_owned()
         } else {
             "frame-ancestors 'self';".to_owned()
         };
-        WebAssets { index, terminal: read("terminal.html"), demo: read("demo.html"), frame_policy, root }
+        WebAssets { terminal: read("terminal.html"), demo: read("demo.html"), frame_policy }
     }
 }
 
@@ -73,13 +66,6 @@ fn html(page: Option<&String>) -> Response {
         Some(body) => ([(header::CONTENT_TYPE, "text/html")], body.clone()).into_response(),
         None => not_found(),
     }
-}
-
-async fn index(State(state): State<AppState>) -> Response {
-    if state.settings.frontend_url.is_some() {
-        return found(&state.settings.login_redirect_url());
-    }
-    html(state.web.index.as_ref())
 }
 
 fn embeddable(state: &AppState, page: Option<&String>) -> Response {
@@ -111,23 +97,6 @@ async fn go(Path(key): Path<String>) -> Response {
     }
 }
 
-pub fn routes(state: &AppState) -> Router<AppState> {
-    let assets = ServeDir::new(&state.web.root).fallback(axum::routing::any(|| async { not_found() }));
-    let mut router = Router::new();
-    for path in ["/", "/login", "/app", "/about", "/about/features"] {
-        router = router.route(path, get(index));
-    }
-    router
-        .route("/terminal", get(terminal))
-        .route("/demo", get(demo))
-        .route("/go/{key}", get(go))
-        .nest_service(
-            "/static",
-            tower::ServiceBuilder::new()
-                .layer(SetResponseHeaderLayer::if_not_present(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("max-age=60, public"),
-                ))
-                .service(assets),
-        )
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/terminal", get(terminal)).route("/demo", get(demo)).route("/go/{key}", get(go))
 }

@@ -17,11 +17,13 @@ chrono.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
 http.workspace = true
+leptos.workspace = true
 mime_guess.workspace = true
 rand.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tabby-app = { workspace = true, features = ["ssr"] }
 tabby-core.workspace = true
 tabby-migration.workspace = true
 tokio.workspace = true
