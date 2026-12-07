@@ -1,0 +1,3 @@
+# Matches the hand-formatted code the workspace started with
+max_width = 120
+use_small_heuristics = "Max"
