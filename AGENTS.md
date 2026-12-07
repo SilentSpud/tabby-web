@@ -48,7 +48,7 @@ alone rather than deleting them in an unrelated change.
 | `cargo run -p tabby-server --bin tabby -- --help` | `migrate`, `user`, `gateway`, `role`, `audit`, `remove-version` |
 | `cargo fmt --all` | Format (`rustfmt.toml`: 120 columns) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint; also `-p tabby-app --no-default-features --features ssr`, and `--features hydrate --lib --target wasm32-unknown-unknown` |
-| `cargo test --workspace` | Unit and integration tests on SQLite; `TABBY_TEST_ROLES_DATABASES=<url>,<url>` adds MariaDB/Postgres |
+| `cargo test --workspace` | Unit and integration tests on SQLite; `TABBY_TEST_ROLES_DATABASES` and `TABBY_TEST_ADMIN_DATABASES` (`<url>,<url>`, throwaway databases) add MariaDB/Postgres |
 | `bun run --cwd bridge typecheck`, `bun test --cwd bridge` | Bridge checks |
 | `docker compose up -d` | Full stack with MariaDB on port 9090 (needs `SECRET_KEY` in `.env`) |
 

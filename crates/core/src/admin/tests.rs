@@ -571,3 +571,42 @@ async fn probing_a_dead_gateway_is_a_result_and_audited() {
     assert!(row.detail.contains("\"ok\":false"));
     assert!(matches!(probe_gateway(&db, &Actor::cli(), &tls, g.id + 1).await, Err(CoreError::NotFound)));
 }
+
+/// m0005 rolls back and forward, and the email index holds on the dialect. Safe to repeat on one database.
+async fn schema_round_trip(url: &str) {
+    use tabby_migration::{Migrator, MigratorTrait, SchemaManager};
+    let db = db::connect(url).await.unwrap();
+    db::migrate(&db).await.unwrap();
+    let has_audit = || async { SchemaManager::new(&db).has_table("tabby_admin_audit").await.unwrap() };
+    assert!(has_audit().await, "{url}");
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert!(!has_audit().await, "{url}: m0005 down drops the table");
+    Migrator::up(&db, None).await.unwrap();
+    assert!(has_audit().await, "{url}: and up brings it back");
+
+    let n = util::random_string(8).to_lowercase();
+    if let Err(e) = create_email_index(&db, &Actor::cli()).await {
+        panic!("{url}: the test database must have no duplicate emails: {e:?}");
+    }
+    add_user(&db, &format!("idx-a-{n}"), &format!("Case-{n}@Example.com")).await;
+    add_user(&db, &format!("idx-e1-{n}"), "").await;
+    add_user(&db, &format!("idx-e2-{n}"), "").await;
+    let mut am: user::ActiveModel =
+        add_user(&db, &format!("idx-b-{n}"), &format!("other-{n}@example.com")).await.into();
+    am.email = Set(format!("case-{n}@example.COM"));
+    assert!(am.update(&db).await.is_err(), "{url}: the index refuses a case-only duplicate");
+}
+
+#[tokio::test]
+async fn schema_round_trip_on_sqlite() {
+    schema_round_trip("sqlite::memory:").await;
+}
+
+/// `TABBY_TEST_ADMIN_DATABASES`: comma-separated MariaDB/Postgres URLs of throwaway databases.
+#[tokio::test]
+async fn schema_round_trip_on_other_dialects() {
+    let Ok(urls) = std::env::var("TABBY_TEST_ADMIN_DATABASES") else { return };
+    for url in urls.split(',').map(str::trim).filter(|u| !u.is_empty()) {
+        schema_round_trip(url).await;
+    }
+}
