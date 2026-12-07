@@ -14,6 +14,7 @@ use tabby_migration::SchemaManager;
 use super::users::{UserSummary, load, summaries};
 use crate::audit::{self, Actor};
 use crate::entities::{config, social_auth, user};
+use crate::roles::{grant, role};
 use crate::{CoreError, CoreResult, util};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -119,6 +120,8 @@ pub struct MergeReport {
     pub configs_moved: Vec<MovedConfig>,
     /// `(id, provider)` of each social link moved to the survivor.
     pub social_links_moved: Vec<(i32, String)>,
+    /// Names of the roles the loser held by hand and the survivor now does; ones it already had are dropped.
+    pub role_grants_moved: Vec<String>,
     pub survivor_active_config: Option<i64>,
     /// Shown so the admin can tell the loser's owner which desktop app stops syncing; never audited.
     pub loser_sync_token: String,
@@ -185,8 +188,38 @@ pub async fn merge_users(
         .await?;
     let social_links_moved: Vec<(i32, String)> = links.into_iter().map(|l| (l.id, l.provider)).collect();
 
-    // ROLES HOOK (area C): move the loser's manual grants in tabby_user_role to the survivor here, skipping ones the
-    // survivor already holds
+    let held: HashSet<i64> = grant::Entity::find()
+        .filter(grant::Column::UserId.eq(survivor_id))
+        .all(&txn)
+        .await?
+        .into_iter()
+        .map(|g| g.role_id)
+        .collect();
+    let moving: Vec<i64> = grant::Entity::find()
+        .filter(grant::Column::UserId.eq(loser_id))
+        .all(&txn)
+        .await?
+        .into_iter()
+        .map(|g| g.role_id)
+        .filter(|r| !held.contains(r))
+        .collect();
+    if !moving.is_empty() {
+        grant::Entity::update_many()
+            .col_expr(grant::Column::UserId, Expr::value(survivor_id))
+            .filter(grant::Column::UserId.eq(loser_id))
+            .filter(grant::Column::RoleId.is_in(moving.clone()))
+            .exec(&txn)
+            .await?;
+    }
+    grant::Entity::delete_many().filter(grant::Column::UserId.eq(loser_id)).exec(&txn).await?;
+    let role_grants_moved: Vec<String> = role::Entity::find()
+        .filter(role::Column::Id.is_in(moving))
+        .order_by_asc(role::Column::Name)
+        .all(&txn)
+        .await?
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
 
     let survivor_active_config =
         survivor.active_config_id.or(loser.active_config_id).or_else(|| configs_moved.first().map(|c| c.id));
@@ -214,6 +247,7 @@ pub async fn merge_users(
             "configs_moved": configs_moved.len(),
             "configs_renamed": configs_moved.iter().filter(|c| c.renamed_to.is_some()).count(),
             "social_links_moved": social_links_moved.len(),
+            "role_grants_moved": role_grants_moved,
         }),
     )
     .await?;
@@ -224,6 +258,7 @@ pub async fn merge_users(
         survivor: survivor_before,
         configs_moved,
         social_links_moved,
+        role_grants_moved,
         survivor_active_config,
         loser_sync_token: loser.config_sync_token,
     };

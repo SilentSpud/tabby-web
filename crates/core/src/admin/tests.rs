@@ -513,3 +513,32 @@ async fn staff_grant_but_only_superusers_define_roles() {
     let row = audit_rows(&db).await.pop().unwrap();
     assert_eq!((row.action.as_str(), row.actor_id), ("role.grant", Some(admin.id)));
 }
+
+#[tokio::test]
+async fn merge_moves_role_grants() {
+    let db = setup().await;
+    let cli = Actor::cli();
+    let loser = add_user(&db, "old", "").await;
+    let survivor = add_user(&db, "new", "").await;
+    add_social(&db, loser.id, "github", "1").await;
+    role(&db, "Everyone", Some(3)).await;
+    let (ops, power) = (role(&db, "Ops", Some(10)).await, role(&db, "Power", None).await);
+    grant_role(&db, &cli, loser.id, ops.id).await.unwrap();
+    grant_role(&db, &cli, loser.id, power.id).await.unwrap();
+    grant_role(&db, &cli, survivor.id, ops.id).await.unwrap();
+
+    let dry = merge_users(&db, &cli, loser.id, survivor.id, true).await.unwrap();
+    assert_eq!(dry.role_grants_moved, ["Power"]);
+    assert_eq!(crate::roles::grant::Entity::find().count(&db).await.unwrap(), 3, "dry run changes nothing");
+
+    let report = merge_users(&db, &cli, loser.id, survivor.id, false).await.unwrap();
+    assert_eq!(report.role_grants_moved, ["Power"], "the survivor's own Ops grant stays, the loser's is dropped");
+    let mut grants: Vec<(i64, i64)> =
+        crate::roles::grant::Entity::find().all(&db).await.unwrap().iter().map(|g| (g.user_id, g.role_id)).collect();
+    grants.sort();
+    assert_eq!(grants, [(survivor.id, ops.id), (survivor.id, power.id)]);
+    assert_eq!(user_roles(&db, survivor.id).await.unwrap().resolution.connection_limit, None);
+    let row = audit_rows(&db).await.pop().unwrap();
+    assert_eq!(row.action, "user.merge");
+    assert!(row.detail.contains("\"role_grants_moved\":[\"Power\"]"));
+}

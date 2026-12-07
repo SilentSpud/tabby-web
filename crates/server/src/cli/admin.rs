@@ -485,6 +485,9 @@ fn print_merge(r: &admin::MergeReport) {
     for (id, provider) in &r.social_links_moved {
         println!("     social link {id} ({provider}) moves");
     }
+    for name in &r.role_grants_moved {
+        println!("     role {name}, granted by hand, moves");
+    }
     println!("     survivor's active config: {}", r.survivor_active_config.map_or("none".into(), |id| id.to_string()));
     let lost: Vec<&str> =
         [("staff", r.loser.is_staff), ("superuser", r.loser.is_superuser), ("force_pro", r.loser.force_pro)]
