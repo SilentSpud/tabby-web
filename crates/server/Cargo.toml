@@ -31,5 +31,11 @@ tabby-core.workspace = true
 tabby-migration.workspace = true
 
 [dev-dependencies]
+futures.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+wiremock.workspace = true
 regex = "1.12.2"
 tempfile = "3.23.0"

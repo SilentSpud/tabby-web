@@ -7,6 +7,13 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+futures.workspace = true
+moka.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
 chrono.workspace = true
 hex.workspace = true
 rand.workspace = true
@@ -22,3 +29,4 @@ tabby-migration.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+wiremock.workspace = true
