@@ -1,0 +1,59 @@
+{
+  "variant": "split-http",
+  "note": "FRONTEND_URL=http://frontend.test",
+  "steps": [
+    {
+      "case": "index-root",
+      "client": "c1"
+    },
+    {
+      "case": "index-app",
+      "client": "c1"
+    },
+    {
+      "case": "terminal",
+      "client": "c1"
+    },
+    {
+      "case": "providers-cors",
+      "client": "c1"
+    },
+    {
+      "case": "preflight-user",
+      "client": "c1"
+    },
+    {
+      "case": "preflight-disallowed-header",
+      "client": "c1"
+    },
+    {
+      "case": "user-cors-frontend",
+      "client": "c2"
+    },
+    {
+      "case": "user-cors-tabby-sh",
+      "client": "c2"
+    },
+    {
+      "case": "user-cors-other-origin",
+      "client": "c2"
+    },
+    {
+      "login": {
+        "client": "c3",
+        "provider": "github",
+        "persona": "frank",
+        "next": null,
+        "case": "github-complete"
+      }
+    },
+    {
+      "case": "user-session",
+      "client": "c3"
+    },
+    {
+      "case": "user-put-session-csrf",
+      "client": "c3"
+    }
+  ]
+}

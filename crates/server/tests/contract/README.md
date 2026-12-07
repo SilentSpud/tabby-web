@@ -4,7 +4,8 @@ Records what the Django backend does today, so the Rust backend can be checked a
 CI. The fixtures are committed, and this harness only rebuilds them.
 
 ```sh
-docker build -t tabby-web-django:contract .     # from the repo root: the image docker-compose.yml ships
+git worktree add ../tabby-django 9ca8c59         # the Django code was removed after the port; build it from then
+docker build -t tabby-web-django:contract ../tabby-django
 bash crates/server/tests/contract/run.sh
 ```
 

@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "static-asset",
+  "client": "c1",
   "note": "First script tag of index.html; the hash query string is the build id",
   "request": {
     "method": "GET",

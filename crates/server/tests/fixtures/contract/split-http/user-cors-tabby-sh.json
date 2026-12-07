@@ -1,6 +1,7 @@
 {
   "variant": "split-http",
   "case": "user-cors-tabby-sh",
+  "client": "c2",
   "request": {
     "method": "GET",
     "path": "/api/1/user",

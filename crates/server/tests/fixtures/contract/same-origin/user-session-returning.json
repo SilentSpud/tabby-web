@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-session-returning",
+  "client": "c8",
   "note": "Same id as the first login: (github, id) matched",
   "request": {
     "method": "GET",

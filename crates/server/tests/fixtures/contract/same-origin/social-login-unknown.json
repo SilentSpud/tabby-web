@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "social-login-unknown",
+  "client": "c3",
   "request": {
     "method": "GET",
     "path": "/api/1/auth/social/login/nope/"

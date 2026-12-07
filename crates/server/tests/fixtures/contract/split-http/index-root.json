@@ -1,6 +1,7 @@
 {
   "variant": "split-http",
   "case": "index-root",
+  "client": "c1",
   "request": {
     "method": "GET",
     "path": "/"

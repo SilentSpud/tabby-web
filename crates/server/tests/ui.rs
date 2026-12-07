@@ -1,0 +1,203 @@
+//! The Leptos UI as the server mounts it: SSR status and headers (in place of the Angular `index-*` replay
+//! cases), session-only access, the `/_sf/` origin guard, B15 and an audited admin toggle.
+mod common;
+
+use axum::Router;
+use axum::body::Body;
+use bytes::Bytes;
+use common::*;
+use http::{HeaderMap, Request, StatusCode, header};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, IntoActiveModel};
+use serde_json::{Map, Value, json};
+use tabby_core::entities::{social_auth, user};
+use tabby_core::util;
+use tower::ServiceExt;
+
+async fn session_for(db: &DatabaseConnection, user_id: i64) -> String {
+    let data: Map<String, Value> = [("_auth_user_id".to_owned(), json!(user_id.to_string()))].into_iter().collect();
+    tabby_server::session::store_new(db, &data).await.unwrap()
+}
+
+async fn make_staff(db: &DatabaseConnection, name: &str, superuser: bool) -> user::Model {
+    let u = user::Entity::find().all(db).await.unwrap().into_iter().find(|u| u.username == name).unwrap();
+    let mut am = u.into_active_model();
+    am.is_staff = Set(true);
+    am.is_superuser = Set(superuser);
+    am.update(db).await.unwrap()
+}
+
+async fn link(db: &DatabaseConnection, user_id: i64, provider: &str, uid: &str) -> i32 {
+    let now = util::now();
+    social_auth::ActiveModel {
+        provider: Set(provider.into()),
+        uid: Set(uid.into()),
+        extra_data: Set(json!({"login": uid, "access_token": "gho_secret"}).to_string()),
+        user_id: Set(user_id),
+        created: Set(now),
+        modified: Set(now),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap()
+    .id
+}
+
+enum Who<'a> {
+    Anonymous,
+    Session(&'a str),
+    Token(&'a str),
+}
+
+async fn send(app: &Router, req: http::request::Builder, who: &Who<'_>, body: Body) -> (StatusCode, HeaderMap, Bytes) {
+    let req = match who {
+        Who::Anonymous => req,
+        Who::Session(key) => req.header(header::COOKIE, format!("sessionid={key}")),
+        Who::Token(t) => req.header(header::AUTHORIZATION, format!("Bearer {t}")),
+    };
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    (status, headers, axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
+}
+
+async fn page(app: &Router, path: &str, who: &Who<'_>) -> (StatusCode, HeaderMap, String) {
+    // leptos_axum only turns a redirect into a 302 for requests that accept HTML, as browsers' do
+    let req = Request::builder().uri(path).header(header::HOST, "tabby").header(header::ACCEPT, "text/html");
+    let (s, h, b) = send(app, req, who, Body::empty()).await;
+    (s, h, String::from_utf8_lossy(&b).into_owned())
+}
+
+/// A server function call as the hydrated page makes it (form-encoded POST from our own origin).
+async fn server_fn(app: &Router, path: &str, form: &str, who: &Who<'_>, site: &str) -> (StatusCode, String) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::HOST, "tabby")
+        .header("sec-fetch-site", site)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    let (s, _, b) = send(app, req, who, Body::from(form.to_owned())).await;
+    (s, String::from_utf8_lossy(&b).into_owned())
+}
+
+#[tokio::test]
+async fn pages_render_with_django_headers() {
+    let e = env().await;
+    for path in ["/", "/login"] {
+        let (status, h, body) = page(&e.app, path, &Who::Anonymous).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(h[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"), "{path}");
+        assert_eq!(h[header::X_FRAME_OPTIONS], "DENY", "{path}");
+        assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{path}");
+        assert!(body.contains("/pkg/tabby-web"), "{path}: hydration scripts");
+        assert!(!h.contains_key(header::SET_COOKIE), "{path}: anonymous pages set no cookie");
+    }
+    let (status, h, _) = page(&e.app, "/app", &Who::Anonymous).await;
+    assert_eq!((status, h.get(header::LOCATION).map(|v| v.to_str().unwrap())), (StatusCode::FOUND, Some("/")));
+    // Angular-only pages are gone; unknown paths keep Django's 404 page
+    for path in ["/about", "/about/features", "/static/main.js", "/nope"] {
+        let (status, _, body) = page(&e.app, path, &Who::Anonymous).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(body.contains("<h1>Not Found</h1>"), "{path}");
+    }
+    // The API still wins over the UI's fallback
+    let (status, _, _) = page(&e.app, "/api/1/versions", &Who::Anonymous).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn logged_in_page_leaves_the_xsrf_cookie_for_logout() {
+    let e = env().await;
+    let alice = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "alice").unwrap();
+    let key = session_for(&e.db, alice.id).await;
+    let (status, h, body) = page(&e.app, "/", &Who::Session(&key)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Alice main"), "SSR lists the viewer's configs");
+    assert!(!body.contains("Bob main"));
+    let cookies: Vec<_> = h.get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_owned()).collect();
+    assert!(cookies.iter().any(|c| c.starts_with("XSRF-TOKEN=")), "{cookies:?}");
+}
+
+#[tokio::test]
+async fn admin_zone_is_session_and_staff_only() {
+    let e = env().await;
+    let alice = make_staff(&e.db, "alice", false).await;
+    let bob = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "bob").unwrap();
+    let staff = session_for(&e.db, alice.id).await;
+    let plain = session_for(&e.db, bob.id).await;
+
+    let (status, _, _) = page(&e.app, "/admin", &Who::Session(&staff)).await;
+    assert_eq!(status, StatusCode::OK);
+    for who in [Who::Anonymous, Who::Session(&plain), Who::Token(ALICE)] {
+        let (status, _, body) = page(&e.app, "/admin/users", &who).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(!body.contains("bob@example.test"));
+    }
+
+    let (status, body) = server_fn(&e.app, "/_sf/admin/me", "", &Who::Session(&staff), "same-origin").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A valid sync token is not a session, even for a staff member
+    let (status, _) = server_fn(&e.app, "/_sf/admin/me", "", &Who::Token(ALICE), "same-origin").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = server_fn(&e.app, "/_sf/admin/me", "", &Who::Session(&plain), "same-origin").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = server_fn(&e.app, "/_sf/admin/me", "", &Who::Session(&staff), "cross-site").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn admin_toggle_writes_an_audit_row() {
+    let e = env().await;
+    let alice = make_staff(&e.db, "alice", true).await;
+    let bob = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "bob").unwrap();
+    let key = session_for(&e.db, alice.id).await;
+    let form = format!("id={}&patch[is_active]=false", bob.id);
+    let (status, body) = server_fn(&e.app, "/_sf/admin/update_user", &form, &Who::Session(&key), "same-origin").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bob = user::Entity::find_by_id(bob.id).one(&e.db).await.unwrap().unwrap();
+    assert!(!bob.is_active);
+
+    let (status, body) =
+        server_fn(&e.app, "/_sf/admin/audit", "actor=alice&action=user.&page=1", &Who::Session(&key), "same-origin")
+            .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page: Value = serde_json::from_str(&body).unwrap();
+    let row = &page["items"][0];
+    assert_eq!(
+        (row["action"].as_str(), row["target_id"].as_str()),
+        (Some("user.update"), Some(bob.id.to_string().as_str()))
+    );
+    assert_eq!(row["detail"]["is_active"], json!({"old": true, "new": false}));
+}
+
+#[tokio::test]
+async fn b15_settings_disconnects_any_login_but_the_last() {
+    let e = env().await;
+    let alice = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "alice").unwrap();
+    let bob = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "bob").unwrap();
+    let gh = link(&e.db, alice.id, "github", "alice-gh").await;
+    let google = link(&e.db, alice.id, "google-oauth2", "alice@gmail").await;
+    let bobs = link(&e.db, bob.id, "github", "bob-gh").await;
+    let key = session_for(&e.db, alice.id).await;
+
+    let (_, _, html) = page(&e.app, "/", &Who::Session(&key)).await;
+    assert!(html.contains("alice-gh") && html.contains("alice@gmail"));
+    assert!(!html.contains("gho_secret"), "extra_data never reaches the page");
+
+    // Someone else's link is reported like a missing one
+    let (status, _) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={bobs}"), &Who::Session(&key), "same-origin").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={gh}"), &Who::Session(&key), "same-origin").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let left: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(left, json!([{"id": google, "provider": "google-oauth2", "label": "alice@gmail"}]));
+    let (status, body) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={google}"), &Who::Session(&key), "same-origin").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("last way to log in"), "{body}");
+    // The sync token alone can't do it either
+    let (status, _) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={google}"), &Who::Token(ALICE), "same-origin").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

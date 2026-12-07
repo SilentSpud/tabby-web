@@ -1,0 +1,113 @@
+name: CI
+on: [push, pull_request]
+
+env:
+  CARGO_TERM_COLOR: always
+  # leptos_config reads it at compile time
+  LEPTOS_OUTPUT_NAME: tabby-web
+
+jobs:
+  rust-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (tabby-app, ssr)
+        run: cargo clippy -p tabby-app --no-default-features --features ssr --all-targets --locked -- -D warnings
+      - name: Clippy (tabby-app, hydrate)
+        run: >-
+          cargo clippy -p tabby-app --no-default-features --features hydrate --lib
+          --target wasm32-unknown-unknown --locked -- -D warnings
+
+  rust-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  # Migrations and the dialect-specific tests against real servers; SQLite is covered above
+  rust-test-db:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mariadb
+            url: mysql://root:tabby@127.0.0.1:3306/tabby
+            mariadb: mariadb:10.7.1
+          - name: postgres
+            url: postgres://tabby:tabby@127.0.0.1:5432/tabby
+            postgres: postgres:16
+    # An empty image skips that service
+    name: rust-test (${{ matrix.name }})
+    services:
+      mariadb:
+        image: ${{ matrix.mariadb || '' }}
+        env:
+          MARIADB_DATABASE: tabby
+          MARIADB_ROOT_PASSWORD: tabby
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -ptabby" --health-interval 5s --health-timeout 5s --health-retries 20
+      postgres:
+        image: ${{ matrix.postgres || '' }}
+        env:
+          POSTGRES_DB: tabby
+          POSTGRES_USER: tabby
+          POSTGRES_PASSWORD: tabby
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: ${{ matrix.url }}
+      SECRET_KEY: ci
+      TABBY_TEST_ROLES_DATABASES: ${{ matrix.url }}
+      TABBY_TEST_ADMIN_DATABASES: ${{ matrix.url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - run: cargo build --locked -p tabby-server --bin tabby
+      # Twice: the second run must find nothing to do
+      - run: ./target/debug/tabby migrate && ./target/debug/tabby migrate
+      - run: cargo test --workspace --locked
+
+  bridge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bridge
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run build
+      - run: bun test
+
+  leptos-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-leptos@0.3.13
+      - run: bun install --frozen-lockfile && bun run build
+        working-directory: bridge
+      - run: cargo leptos build --release --split --cargo-locked
+

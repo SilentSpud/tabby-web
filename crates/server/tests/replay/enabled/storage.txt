@@ -1,0 +1,58 @@
+# User, configs, versions and app-dist (feat/rust-storage)
+app-dist-file
+app-dist-missing
+app-dist-unknown-version
+versions-trailing-slash
+user-anonymous
+user-put-anonymous
+user-bearer
+user-query-token
+user-bearer-invalid
+user-bearer-wrong-scheme
+user-after-active-delete
+user-bearer-after-logout
+user-put-session-no-csrf
+user-after-logout
+configs-anonymous
+config-anonymous
+configs-post-anonymous
+options-configs
+configs-list
+config-get
+config-get-other-user
+config-get-missing
+config-get-non-numeric
+config-create
+config-create-unnamed
+config-create-user-ignored
+config-create-invalid
+config-create-long-version
+config-create-form-encoded
+config-put
+config-put-missing-name
+config-patch
+config-patch-other-user
+config-delete
+config-delete-other-user
+config-delete-active
+configs-list-session-new-user
+config-create-session-no-csrf
+config-create-session-csrf
+split-https/user-cors-frontend
+split-http/user-cors-frontend
+
+# Different on purpose:
+# user-put, user-put-readonly-fields, user-put-clear-gateway, user-put-session-csrf (all variants): Django required
+#   `id` and `config_sync_token` in the body and 400'd without them; both are read-only now, so these save (B5).
+#   The saved gateway values then differ from Django's state in later steps, e.g. frank's gateway in
+#   user-session-returning once that case can run
+# user-put-bad-active-config: 400 with only the `active_config` error, no `id`/`config_sync_token` ones (B5, B6)
+# versions: plugins are sorted by name; Django gave the directory listing order (the frontend reorders by its own
+#   load order). The sandbox also lacks the plugin directories; tests/storage.rs checks the set
+# user-cors-tabby-sh: https://tabby.sh is off the CORS list unless ALLOW_TABBY_SH_EMBED (plan §3.8)
+# user-cors-other-origin: django-cors-headers sent `Access-Control-Allow-Credentials` even for a refused origin;
+#   the CORS layer sends nothing then
+#
+# Waiting on the OAuth login (the stand-in creates no GitHub row, so github_username is null):
+# user-session (all variants), user-session-returning, user-session-email-match
+# user-session-github-connected, user-session-after-conflict: Django 500s (B15), OAuth area

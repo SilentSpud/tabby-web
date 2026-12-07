@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-after-active-delete",
+  "client": "c4",
   "request": {
     "method": "GET",
     "path": "/api/1/user",

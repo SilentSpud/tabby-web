@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "github-complete-next-relative",
+  "client": "c9",
   "request": {
     "method": "GET",
     "path": "/api/1/auth/social/complete/github/?code=<code>&state=<state>",

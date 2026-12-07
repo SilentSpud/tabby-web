@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-put-session-no-csrf",
+  "client": "c7",
   "request": {
     "method": "PUT",
     "path": "/api/1/user",

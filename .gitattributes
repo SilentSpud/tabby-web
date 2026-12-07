@@ -1,0 +1,5 @@
+# Everything in the repo is LF; Windows checkouts kept writing CRLF into new files
+* text=auto eol=lf
+*.png binary
+*.woff2 binary
+*.ico binary

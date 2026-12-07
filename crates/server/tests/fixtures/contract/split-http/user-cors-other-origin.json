@@ -1,6 +1,7 @@
 {
   "variant": "split-http",
   "case": "user-cors-other-origin",
+  "client": "c2",
   "request": {
     "method": "GET",
     "path": "/api/1/user",

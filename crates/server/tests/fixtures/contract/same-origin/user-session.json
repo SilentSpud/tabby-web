@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-session",
+  "client": "c7",
   "request": {
     "method": "GET",
     "path": "/api/1/user",

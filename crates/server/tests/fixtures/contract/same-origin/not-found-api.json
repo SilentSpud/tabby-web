@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "not-found-api",
+  "client": "c1",
   "request": {
     "method": "GET",
     "path": "/api/1/nope"

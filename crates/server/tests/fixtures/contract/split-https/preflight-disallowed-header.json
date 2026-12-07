@@ -1,6 +1,7 @@
 {
   "variant": "split-https",
   "case": "preflight-disallowed-header",
+  "client": "c1",
   "request": {
     "method": "OPTIONS",
     "path": "/api/1/user",

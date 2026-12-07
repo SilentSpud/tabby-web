@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-session-github-connected",
+  "client": "c11",
   "note": "A logged-in user adds a second GitHub login; github_username comes from the first row",
   "request": {
     "method": "GET",

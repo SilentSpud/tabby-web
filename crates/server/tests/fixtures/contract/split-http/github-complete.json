@@ -1,6 +1,7 @@
 {
   "variant": "split-http",
   "case": "github-complete",
+  "client": "c3",
   "request": {
     "method": "GET",
     "path": "/api/1/auth/social/complete/github/?code=<code>&state=<state>",

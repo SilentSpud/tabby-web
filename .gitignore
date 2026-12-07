@@ -2,3 +2,7 @@
 .env
 app-dist
 .mypy_cache
+target
+# bridge/ builds here; the kept dir is for bun on Windows, which won't create it
+public/bridge/*
+!public/bridge/.gitkeep

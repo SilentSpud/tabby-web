@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "index-about-features",
+  "client": "c1",
   "request": {
     "method": "GET",
     "path": "/about/features"
