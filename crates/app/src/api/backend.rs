@@ -1,13 +1,25 @@
-//! Every server-side call the UI makes, in one place. Today an in-memory fake; each body says which `tabby_core`
-//! service replaces it (`// MERGE:`). Signatures are the contract: the server functions in `api` only call these.
+//! Every server-side call the UI makes, in one place, over the `tabby_core` services. Signatures are the
+//! contract: the server functions in `api` only call these.
 //!
 //! Callers are identified by [`Viewer`], which the server builds from a **session** only (never a sync token),
-//! so a leaked token can't drive the UI or the admin zone (plan §3.7, §4.3).
+//! so a leaked token can't drive the UI or the admin zone (plan §3.7, §4.3). Admin calls go through
+//! [`audit::Actor::web`]; the admin services make the finer checks (superuser targets, self-demotion).
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
-use chrono::Utc;
-use serde_json::json;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
+use serde_json::{Value, json};
+use tabby_core::audit::{self, Actor, ActorKind, AuditFilter};
+use tabby_core::config::Settings;
+use tabby_core::configs::{self, ConfigInput, NAME_MAX};
+use tabby_core::entities::{gateway, user};
+use tabby_core::roles::{self, Reason, RoleFields, RuleKind};
+use tabby_core::storage::Storage;
+use tabby_core::users::{self, ProfileUpdate};
+use tabby_core::util::drf_datetime;
+use tabby_core::versions::{self, Catalog};
+use tabby_core::{CoreError, admin, oauth, sponsors};
 
 use super::types::*;
 use crate::logic;
@@ -26,13 +38,7 @@ pub struct BackendError {
 
 impl BackendError {
     pub fn new(status: u16, message: impl Into<String>) -> Self {
-        BackendError {
-            status,
-            message: message.into(),
-        }
-    }
-    fn forbidden() -> Self {
-        Self::new(403, "You do not have permission to perform this action.")
+        BackendError { status, message: message.into() }
     }
     fn not_logged_in() -> Self {
         Self::new(403, "Authentication credentials were not provided.")
@@ -42,1357 +48,724 @@ impl BackendError {
     }
 }
 
+impl From<CoreError> for BackendError {
+    fn from(e: CoreError) -> Self {
+        match e {
+            CoreError::NotFound => Self::not_found(),
+            CoreError::Forbidden => Self::new(403, "You do not have permission to perform this action."),
+            // The UI shows one line; field names add nothing a person needs
+            CoreError::Invalid(fields) => Self::new(400, fields.into_values().flatten().collect::<Vec<_>>().join(" ")),
+            CoreError::Unavailable(m) => Self::new(503, m),
+            other => {
+                tracing::error!("UI backend: {other}");
+                Self::new(500, "Something went wrong on the server.")
+            }
+        }
+    }
+}
+
 pub type BResult<T> = Result<T, BackendError>;
 
-pub const PAGE_SIZE: usize = 50;
+pub const PAGE_SIZE: u64 = 50;
 
-// ----- fake storage -----
-
-#[derive(Clone)]
-struct FakeUser {
-    id: i64,
-    username: String,
-    email: String,
-    is_active: bool,
-    is_staff: bool,
-    is_superuser: bool,
-    force_pro: bool,
-    date_joined: String,
-    last_login: Option<String>,
-    active_config: Option<i64>,
-    custom_connection_gateway: Option<String>,
-    custom_connection_gateway_token: Option<String>,
-    config_sync_token: String,
-    github_username: Option<String>,
-    social: Vec<SocialLink>,
+/// Version installs run in the background; the admin page polls them by id.
+#[derive(Default)]
+struct Jobs {
+    next: i64,
+    all: BTreeMap<i64, Job>,
 }
 
-#[derive(Clone)]
-struct FakeConfig {
-    id: i64,
-    user_id: i64,
-    name: String,
-    content_len: u64,
-    last_used_with_version: Option<String>,
-    created_at: String,
-    modified_at: String,
-}
-
-struct Fake {
-    next_id: i64,
-    users: Vec<FakeUser>,
-    configs: Vec<FakeConfig>,
-    versions: Vec<Version>,
-    versions_hidden: bool,
-    providers: usize,
-    roles: Vec<Role>,
-    gateways: Vec<Gateway>,
-    jobs: BTreeMap<i64, Job>,
-    audit: Vec<AuditEntry>,
-}
-
-/// What every server function holds. MERGE: replace `fake` with `db: DatabaseConnection`,
-/// `settings: Arc<Settings>` and the service caches (versions, roles), built once in the server's `AppState`.
 pub struct Backend {
-    fake: Mutex<Fake>,
-}
-
-fn now() -> String {
-    Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
-}
-
-fn token(seed: i64) -> String {
-    // Fake only; core makes real ones with `secrets.token_hex(64)` parity
-    format!(
-        "{:0128x}",
-        (seed as u128).wrapping_mul(0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c834)
-    )
-}
-
-const ALL_PROVIDERS: &[(&str, &str, &str, &str)] = &[
-    ("github", "GitHub", "github", "btn-primary"),
-    ("gitlab", "GitLab", "gitlab", "btn-warning"),
-    ("google-oauth2", "Google", "google", "btn-secondary"),
-    ("microsoft-graph", "Microsoft", "microsoft", "btn-light"),
-    ("oidc", "SSO", "openid", "btn-info"),
-];
-
-impl Default for Backend {
-    fn default() -> Self {
-        Self::fake()
-    }
+    db: DatabaseConnection,
+    settings: Arc<Settings>,
+    storage: Arc<Storage>,
+    catalog: Arc<Catalog>,
+    jobs: Arc<Mutex<Jobs>>,
 }
 
 impl Backend {
-    /// Seeded demo data: `alice` (superuser), `dave` (GitHub, two configs), `dave.k` (dave's duplicate), `erin`.
-    pub fn fake() -> Self {
-        let t = "2026-11-02T09:14:00.000000Z".to_owned();
-        let user = |id: i64, name: &str, email: &str| FakeUser {
-            id,
-            username: name.into(),
-            email: email.into(),
-            is_active: true,
-            is_staff: false,
-            is_superuser: false,
-            force_pro: false,
-            date_joined: t.clone(),
-            last_login: Some(t.clone()),
-            active_config: None,
-            custom_connection_gateway: None,
-            custom_connection_gateway_token: None,
-            config_sync_token: token(id),
-            github_username: None,
-            social: vec![],
-        };
-        let mut alice = user(1, "alice", "alice@example.com");
-        alice.is_staff = true;
-        alice.is_superuser = true;
-        alice.social.push(SocialLink {
-            id: 1,
-            provider: "oidc".into(),
-            uid: "a1f3".into(),
-            groups_refreshed_at: Some(t.clone()),
-        });
-        let mut dave = user(4, "dave", "dave@example.com");
-        dave.github_username = Some("dave".into());
-        dave.active_config = Some(11);
-        dave.social.push(SocialLink {
-            id: 2,
-            provider: "github".into(),
-            uid: "583231".into(),
-            groups_refreshed_at: None,
-        });
-        let mut dave2 = user(5, "dave.k", "Dave@Example.com");
-        dave2.social.push(SocialLink {
-            id: 3,
-            provider: "google-oauth2".into(),
-            uid: "dave@example.com".into(),
-            groups_refreshed_at: None,
-        });
-        let mut erin = user(6, "erin", "erin@example.com");
-        erin.force_pro = true;
-        let config = |id, user_id, name: &str, v: &str| FakeConfig {
-            id,
-            user_id,
-            name: name.into(),
-            content_len: 2048,
-            last_used_with_version: Some(v.into()),
-            created_at: t.clone(),
-            modified_at: t.clone(),
-        };
-        let plugins = |v: &str| Version {
-            version: v.into(),
-            plugins: [
-                "tabby-core",
-                "tabby-settings",
-                "tabby-terminal",
-                "tabby-ssh",
-                "tabby-community-color-schemes",
-                "tabby-web",
-            ]
-            .map(String::from)
-            .to_vec(),
-        };
-        let fake = Fake {
-            next_id: 100,
-            users: vec![alice, dave, dave2, erin],
-            configs: vec![
-                config(10, 1, "Unnamed config (2026-11-02)", "1.0.187-nightly.1"),
-                config(11, 4, "Work", "1.0.187-nightly.1"),
-                config(12, 4, "Home lab", "1.0.163"),
-                config(13, 6, "Unnamed config (2026-11-02)", "1.0.187-nightly.1"),
-            ],
-            versions: vec![plugins("1.0.170"), plugins("1.0.187-nightly.1")],
-            versions_hidden: false,
-            providers: 3,
-            roles: vec![
-                Role {
-                    id: 1,
-                    name: "Everyone".into(),
-                    description: "Applies to every visitor".into(),
-                    max_connections: Some(3),
-                    upgrade_text: String::new(),
-                    upgrade_url: None,
-                    is_default: true,
-                    rules: vec![],
-                    grants: vec![],
-                },
-                Role {
-                    id: 2,
-                    name: "Sponsor".into(),
-                    description: "GitHub sponsors of the instance owner".into(),
-                    max_connections: None,
-                    upgrade_text: "Sponsor the instance owner on GitHub with $3/month or more."
-                        .into(),
-                    upgrade_url: Some("https://github.com/sponsors/Eugeny".into()),
-                    is_default: false,
-                    rules: vec![RoleRule {
-                        id: 1,
-                        kind: "github_sponsor".into(),
-                        params: json!({"accounts": ["Eugeny"], "min_monthly_usd": 3}),
-                    }],
-                    grants: vec![],
-                },
-                Role {
-                    id: 3,
-                    name: "Power users".into(),
-                    description: "IdP group tabby-power-users".into(),
-                    max_connections: Some(10),
-                    upgrade_text: "Ask IT to add you to tabby-power-users.".into(),
-                    upgrade_url: None,
-                    is_default: false,
-                    rules: vec![RoleRule {
-                        id: 2,
-                        kind: "oidc_group".into(),
-                        params: json!({"provider": "oidc", "group": "tabby-power-users"}),
-                    }],
-                    grants: vec![RoleGrant {
-                        user_id: 6,
-                        username: "erin".into(),
-                        granted_by: Some("alice".into()),
-                        granted_at: t.clone(),
-                    }],
-                },
-            ],
-            gateways: vec![
-                Gateway {
-                    id: 1,
-                    host: "gw1.example.com".into(),
-                    port: 1234,
-                    admin_port: 1235,
-                    enabled: true,
-                    secure: true,
-                },
-                Gateway {
-                    id: 2,
-                    host: "gw2.example.com".into(),
-                    port: 1234,
-                    admin_port: 1235,
-                    enabled: false,
-                    secure: true,
-                },
-            ],
-            jobs: BTreeMap::new(),
-            audit: vec![AuditEntry {
-                id: 1,
-                at: t.clone(),
-                actor: None,
-                actor_kind: "cli".into(),
-                action: "user.set_staff".into(),
-                target_type: "user".into(),
-                target_id: "1".into(),
-                detail: json!({"is_staff": [false, true]}),
-            }],
-        };
-        Backend {
-            fake: Mutex::new(fake),
-        }
+    pub fn new(db: DatabaseConnection, settings: Arc<Settings>, storage: Arc<Storage>, catalog: Arc<Catalog>) -> Self {
+        Backend { db, settings, storage, catalog, jobs: Arc::default() }
     }
 
-    #[doc(hidden)]
-    /// Dev server scenarios only.
-    pub fn dev_set_scenario(&self, versions: bool, providers: usize) {
-        let mut f = self.fake.lock().unwrap();
-        f.versions_hidden = !versions;
-        f.providers = providers.min(ALL_PROVIDERS.len());
+    /// The viewer's row, if they are logged in and still active.
+    async fn viewer_user(&self, viewer: &Viewer) -> BResult<Option<user::Model>> {
+        let Some(id) = viewer.user_id else { return Ok(None) };
+        let u = user::Entity::find_by_id(id).one(&self.db).await.map_err(CoreError::from)?;
+        Ok(u.filter(|u| u.is_active))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Fake) -> T) -> T {
-        f(&mut self.fake.lock().unwrap())
+    async fn logged_in(&self, viewer: &Viewer) -> BResult<user::Model> {
+        self.viewer_user(viewer).await?.ok_or_else(BackendError::not_logged_in)
+    }
+
+    async fn actor(&self, viewer: &Viewer) -> BResult<(user::Model, Actor)> {
+        let u = self.logged_in(viewer).await?;
+        let actor = Actor::web(&u)?;
+        Ok((u, actor))
+    }
+
+    async fn superuser(&self, viewer: &Viewer) -> BResult<(user::Model, Actor)> {
+        let (u, actor) = self.actor(viewer).await?;
+        actor.require_superuser().map_err(|_| BackendError::new(403, "Changing roles needs a superuser."))?;
+        Ok((u, actor))
+    }
+
+    async fn public_user(&self, u: user::Model) -> BResult<User> {
+        let s = sponsors::check(&self.db, &u).await?;
+        Ok(User {
+            id: u.id,
+            username: u.username,
+            active_config: u.active_config_id,
+            custom_connection_gateway: u.custom_connection_gateway,
+            custom_connection_gateway_token: u.custom_connection_gateway_token,
+            config_sync_token: u.config_sync_token,
+            is_pro: s.is_pro,
+            is_sponsor: s.is_sponsor,
+            github_username: s.github_username,
+            is_staff: u.is_staff,
+            roles: s.roles,
+            connection_limit: s.connection_limit,
+        })
+    }
+
+    async fn version_list(&self) -> BResult<Vec<Version>> {
+        let mut out: Vec<Version> = self
+            .catalog
+            .list()
+            .await?
+            .iter()
+            .map(|v| Version { version: v.version.clone(), plugins: v.plugins.clone() })
+            .collect();
+        logic::sort_versions(&mut out);
+        Ok(out)
     }
 
     // ----- main view -----
 
-    /// MERGE: call tabby_core::users (user by id + roles::resolve for limit/roles), configs::list, versions::list
-    /// (cached, sorted with `logic::sort_versions`), oauth::providers, roles::offers.
     pub async fn session_state(&self, viewer: &Viewer) -> BResult<SessionState> {
-        self.with(|f| {
-            let user = viewer
-                .user_id
-                .and_then(|id| f.users.iter().find(|u| u.id == id && u.is_active))
-                .cloned();
-            let mut versions = if f.versions_hidden {
-                vec![]
-            } else {
-                f.versions.clone()
-            };
-            logic::sort_versions(&mut versions);
-            let configs = user
-                .as_ref()
-                .map(|u| {
-                    f.configs
-                        .iter()
-                        .filter(|c| c.user_id == u.id)
-                        .map(public_config)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let limit = user
-                .as_ref()
-                .map(|u| connection_limit(f, u))
-                .unwrap_or_else(|| default_limit(f));
-            let offers = f
-                .roles
-                .iter()
-                .filter(|r| !r.upgrade_text.is_empty())
-                .map(|r| RoleOffer {
-                    name: r.name.clone(),
-                    max_connections: r.max_connections,
-                    upgrade_text: r.upgrade_text.clone(),
-                    upgrade_url: r.upgrade_url.clone(),
-                })
-                .collect::<Vec<_>>();
-            Ok(SessionState {
-                user: user.map(|u| public_user(f, &u)),
-                configs,
-                versions,
-                connection_limit: limit,
-                upgrade_offers: logic::raising_offers(limit, &offers),
-                github_login: f.providers > 0,
+        let user = self.viewer_user(viewer).await?;
+        let versions = self.version_list().await?;
+        let resolution = roles::resolve(&self.db, user.as_ref()).await?;
+        let offers: Vec<RoleOffer> = roles::upgrade_options(&self.db, &resolution)
+            .await?
+            .into_iter()
+            .map(|r| RoleOffer {
+                name: r.name,
+                max_connections: r.max_connections.map(|n| u32::try_from(n).unwrap_or(0)),
+                upgrade_text: r.upgrade_text,
+                upgrade_url: Some(r.upgrade_url).filter(|u| !u.trim().is_empty()),
             })
+            .collect();
+        let (configs, links) = match &user {
+            Some(u) => (
+                configs::list(&self.db, u.id).await?.into_iter().map(public_config).collect(),
+                users::own_links(&self.db, u.id)
+                    .await?
+                    .into_iter()
+                    .map(|l| OwnLink { id: l.id.into(), provider: l.provider, label: l.label })
+                    .collect(),
+            ),
+            None => (vec![], vec![]),
+        };
+        let user = match user {
+            Some(u) => Some(self.public_user(u).await?),
+            None => None,
+        };
+        let limit = resolution.connection_limit;
+        Ok(SessionState {
+            user,
+            configs,
+            versions,
+            connection_limit: limit,
+            upgrade_offers: logic::raising_offers(limit, &offers),
+            github_login: oauth::providers(&self.settings).iter().any(|p| p.id == oauth::Backend::Github.name()),
+            links,
         })
     }
 
-    /// MERGE: call tabby_core::oauth::providers(&settings).
     pub async fn providers(&self) -> Vec<Provider> {
-        self.with(|f| {
-            ALL_PROVIDERS[..f.providers]
-                .iter()
-                .map(|(id, name, icon, cls)| Provider {
-                    id: (*id).into(),
-                    name: (*name).into(),
-                    icon: (*icon).into(),
-                    cls: (*cls).into(),
-                })
-                .collect()
-        })
+        oauth::providers(&self.settings)
+            .into_iter()
+            .map(|p| Provider { id: p.id.into(), name: p.name, icon: p.icon.into(), cls: p.cls.into() })
+            .collect()
     }
 
-    /// Makes `id` the active config and records the version it now runs with.
-    /// MERGE: call tabby_core::users::set_active_config (ownership-checked, B6) and configs::update
-    /// (`last_used_with_version`) in one transaction.
-    pub async fn select_config(
-        &self,
-        viewer: &Viewer,
-        id: i64,
-        version: Option<String>,
-    ) -> BResult<Config> {
-        let uid = viewer.user_id.ok_or_else(BackendError::not_logged_in)?;
-        self.with(|f| {
-            let c = f
-                .configs
-                .iter_mut()
-                .find(|c| c.id == id && c.user_id == uid)
-                .ok_or_else(BackendError::not_found)?;
-            if version.is_some() {
-                c.last_used_with_version = version;
-                c.modified_at = now();
+    /// Makes `id` the active config and records the version it now runs with, in one transaction.
+    pub async fn select_config(&self, viewer: &Viewer, id: i64, version: Option<String>) -> BResult<Config> {
+        let u = self.logged_in(viewer).await?;
+        let txn = self.db.begin().await.map_err(CoreError::from)?;
+        let c = match version {
+            Some(v) => {
+                let input = ConfigInput { last_used_with_version: Some(Some(v)), ..Default::default() };
+                configs::update(&txn, u.id, id, input).await?
             }
-            let out = public_config(c);
-            if let Some(u) = f.users.iter_mut().find(|u| u.id == uid) {
-                u.active_config = Some(id);
-            }
-            Ok(out)
-        })
+            None => configs::get(&txn, u.id, id).await?,
+        };
+        if u.active_config_id != Some(id) {
+            users::update_profile(&txn, u, ProfileUpdate { active_config: Some(Some(id)), ..Default::default() })
+                .await?;
+        }
+        txn.commit().await.map_err(CoreError::from)?;
+        Ok(public_config(c))
     }
 
-    /// MERGE: call tabby_core::configs::create (default name `Unnamed config (YYYY-MM-DD)`, content `{}`).
     pub async fn create_config(&self, viewer: &Viewer, version: Option<String>) -> BResult<Config> {
-        let uid = viewer.user_id.ok_or_else(BackendError::not_logged_in)?;
-        self.with(|f| {
-            f.next_id += 1;
-            let c = FakeConfig {
-                id: f.next_id,
-                user_id: uid,
-                name: format!("Unnamed config ({})", Utc::now().format("%Y-%m-%d")),
-                content_len: 2,
-                last_used_with_version: version,
-                created_at: now(),
-                modified_at: now(),
-            };
-            f.configs.push(c.clone());
-            Ok(public_config(&c))
-        })
+        let u = self.logged_in(viewer).await?;
+        let input = ConfigInput { last_used_with_version: Some(version), ..Default::default() };
+        Ok(public_config(configs::create(&self.db, u.id, input).await?))
     }
 
-    /// Copies name (with " (copy)"), version and content server-side, so content never passes through Leptos.
-    /// MERGE: call tabby_core::configs::duplicate (owner-scoped).
+    /// Copies name, version and content server-side, so content never passes through Leptos (§4.3).
     pub async fn duplicate_config(&self, viewer: &Viewer, id: i64) -> BResult<Config> {
-        let uid = viewer.user_id.ok_or_else(BackendError::not_logged_in)?;
-        self.with(|f| {
-            let src = f
-                .configs
-                .iter()
-                .find(|c| c.id == id && c.user_id == uid)
-                .cloned()
-                .ok_or_else(BackendError::not_found)?;
-            f.next_id += 1;
-            let c = FakeConfig {
-                id: f.next_id,
-                name: format!("{} (copy)", src.name),
-                created_at: now(),
-                modified_at: now(),
-                ..src
-            };
-            f.configs.push(c.clone());
-            Ok(public_config(&c))
-        })
+        let u = self.logged_in(viewer).await?;
+        let src = configs::get(&self.db, u.id, id).await?;
+        let input = ConfigInput {
+            name: Some(format!("{} (copy)", src.name).chars().take(NAME_MAX).collect()),
+            content: Some(src.content),
+            last_used_with_version: Some(src.last_used_with_version),
+        };
+        Ok(public_config(configs::create(&self.db, u.id, input).await?))
     }
 
-    /// MERGE: call tabby_core::configs::delete (owner-scoped; `active_config` is SET NULL by the FK).
     pub async fn delete_config(&self, viewer: &Viewer, id: i64) -> BResult<()> {
-        let uid = viewer.user_id.ok_or_else(BackendError::not_logged_in)?;
-        self.with(|f| {
-            let before = f.configs.len();
-            f.configs.retain(|c| !(c.id == id && c.user_id == uid));
-            if f.configs.len() == before {
-                return Err(BackendError::not_found());
-            }
-            for u in f.users.iter_mut().filter(|u| u.active_config == Some(id)) {
-                u.active_config = None;
-            }
-            Ok(())
-        })
+        let u = self.logged_in(viewer).await?;
+        Ok(configs::delete(&self.db, u.id, id).await?)
     }
 
     /// Writes only the custom gateway pair (B5: the sync token is not writable here).
-    /// MERGE: call tabby_core::users::update_gateway.
     pub async fn update_user(&self, viewer: &Viewer, update: UserUpdate) -> BResult<User> {
-        let uid = viewer.user_id.ok_or_else(BackendError::not_logged_in)?;
-        self.with(|f| {
-            let u = f
-                .users
-                .iter_mut()
-                .find(|u| u.id == uid)
-                .ok_or_else(BackendError::not_logged_in)?;
-            u.custom_connection_gateway = update.custom_connection_gateway;
-            u.custom_connection_gateway_token = update.custom_connection_gateway_token;
-            let u = u.clone();
-            Ok(public_user(f, &u))
-        })
+        let u = self.logged_in(viewer).await?;
+        let update = ProfileUpdate {
+            active_config: None,
+            custom_connection_gateway: Some(update.custom_connection_gateway),
+            custom_connection_gateway_token: Some(update.custom_connection_gateway_token),
+        };
+        let u = users::update_profile(&self.db, u, update).await?;
+        self.public_user(u).await
     }
 
-    /// MERGE: call tabby_core::users::regenerate_token (unique, B5).
     pub async fn regenerate_token(&self, viewer: &Viewer) -> BResult<String> {
-        let uid = viewer.user_id.ok_or_else(BackendError::not_logged_in)?;
-        self.with(|f| {
-            f.next_id += 1;
-            let t = token(f.next_id * 7919);
-            let u = f
-                .users
-                .iter_mut()
-                .find(|u| u.id == uid)
-                .ok_or_else(BackendError::not_logged_in)?;
-            u.config_sync_token = t.clone();
-            Ok(t)
-        })
+        let u = self.logged_in(viewer).await?;
+        Ok(users::regenerate_sync_token(&self.db, u).await?.config_sync_token)
+    }
+
+    /// Removes one of the viewer's own logins; never the last (B15).
+    pub async fn disconnect_social(&self, viewer: &Viewer, id: i64) -> BResult<Vec<OwnLink>> {
+        let u = self.logged_in(viewer).await?;
+        let id = i32::try_from(id).map_err(|_| BackendError::not_found())?;
+        users::unlink_own(&self.db, u.id, id).await?;
+        Ok(users::own_links(&self.db, u.id)
+            .await?
+            .into_iter()
+            .map(|l| OwnLink { id: l.id.into(), provider: l.provider, label: l.label })
+            .collect())
     }
 
     // ----- admin zone -----
 
-    /// The staff member behind an admin call, or 403. MERGE: call tabby_core::admin::require_staff.
+    /// The staff member behind an admin call, or 403.
     pub async fn admin_me(&self, viewer: &Viewer) -> BResult<AdminUser> {
-        self.with(|f| staff(f, viewer).map(|u| admin_user(f, &u)))
+        let (u, _) = self.actor(viewer).await?;
+        Ok(admin_user(admin::get_user(&self.db, u.id).await?.summary))
     }
 
-    /// MERGE: call tabby_core::admin::list_users(q, page).
-    pub async fn admin_users(
-        &self,
-        viewer: &Viewer,
-        q: String,
-        page: u32,
-    ) -> BResult<Page<AdminUser>> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            let q = q.trim().to_lowercase();
-            let rows: Vec<_> = f
-                .users
-                .iter()
-                .filter(|u| {
-                    q.is_empty()
-                        || u.username.to_lowercase().contains(&q)
-                        || u.email.to_lowercase().contains(&q)
-                })
-                .map(|u| admin_user(f, u))
-                .collect();
-            Ok(paginate(rows, page))
-        })
+    pub async fn admin_users(&self, viewer: &Viewer, q: String, page: u32) -> BResult<Page<AdminUser>> {
+        self.actor(viewer).await?;
+        let q = Some(q.trim().to_owned()).filter(|q| !q.is_empty());
+        let filter = admin::UserFilter { q, ..Default::default() };
+        let p = admin::list_users(&self.db, &filter, admin::PageRequest::new(page.into(), PAGE_SIZE)).await?;
+        Ok(page_of(p, admin_user))
     }
 
-    /// MERGE: call tabby_core::admin::user_detail (+ roles::explain).
     pub async fn admin_user(&self, viewer: &Viewer, id: i64) -> BResult<AdminUserDetail> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            let u = f
-                .users
-                .iter()
-                .find(|u| u.id == id)
-                .cloned()
-                .ok_or_else(BackendError::not_found)?;
-            let configs = f
+        self.actor(viewer).await?;
+        let d = admin::get_user(&self.db, id).await?;
+        let model = user::Entity::find_by_id(id).one(&self.db).await.map_err(CoreError::from)?;
+        let resolution = roles::resolve(&self.db, model.as_ref()).await?;
+        Ok(AdminUserDetail {
+            user: admin_user(d.summary),
+            custom_connection_gateway: d.custom_connection_gateway,
+            has_gateway_token: d.has_custom_gateway_token,
+            social: d
+                .social
+                .into_iter()
+                .map(|s| SocialLink { id: s.id.into(), provider: s.provider, uid: s.uid, groups_refreshed_at: None })
+                .collect(),
+            configs: d
                 .configs
-                .iter()
-                .filter(|c| c.user_id == id)
+                .into_iter()
                 .map(|c| AdminConfig {
                     id: c.id,
-                    name: c.name.clone(),
-                    size: c.content_len,
-                    last_used_with_version: c.last_used_with_version.clone(),
-                    created_at: c.created_at.clone(),
-                    modified_at: c.modified_at.clone(),
+                    name: c.name,
+                    size: c.size,
+                    last_used_with_version: c.last_used_with_version,
+                    created_at: drf_datetime(&c.created_at),
+                    modified_at: drf_datetime(&c.modified_at),
                 })
-                .collect();
-            Ok(AdminUserDetail {
-                user: admin_user(f, &u),
-                custom_connection_gateway: u.custom_connection_gateway.clone(),
-                has_gateway_token: u.custom_connection_gateway_token.is_some(),
-                social: u.social.clone(),
-                configs,
-                roles: effective_roles(f, &u),
-                connection_limit: connection_limit(f, &u),
-            })
+                .collect(),
+            roles: resolution
+                .roles
+                .into_iter()
+                .map(|r| EffectiveRole {
+                    role_id: r.role.id,
+                    name: r.role.name,
+                    max_connections: limit_of(r.role.max_connections),
+                    source: r.reasons.iter().map(reason_text).collect::<Vec<_>>().join(", "),
+                })
+                .collect(),
+            connection_limit: resolution.connection_limit,
         })
     }
 
-    /// Staff flags need a superuser. MERGE: call tabby_core::admin::update_user (audited).
-    pub async fn admin_update_user(
-        &self,
-        viewer: &Viewer,
-        id: i64,
-        patch: AdminUserPatch,
-    ) -> BResult<AdminUser> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            if (patch.is_staff.is_some() || patch.is_superuser.is_some()) && !actor.is_superuser {
-                return Err(BackendError::new(
-                    403,
-                    "Changing staff flags needs a superuser.",
-                ));
-            }
-            let u = f
-                .users
-                .iter_mut()
-                .find(|u| u.id == id)
-                .ok_or_else(BackendError::not_found)?;
-            let mut detail = serde_json::Map::new();
-            let mut flag = |name: &str, field: &mut bool, new: Option<bool>| {
-                if let Some(new) = new.filter(|n| n != field) {
-                    detail.insert(name.into(), json!([*field, new]));
-                    *field = new;
-                }
-            };
-            flag("is_active", &mut u.is_active, patch.is_active);
-            flag("is_staff", &mut u.is_staff, patch.is_staff);
-            flag("is_superuser", &mut u.is_superuser, patch.is_superuser);
-            flag("force_pro", &mut u.force_pro, patch.force_pro);
-            if let Some(gw) = patch.custom_connection_gateway {
-                detail.insert("custom_connection_gateway".into(), json!("changed"));
-                if gw.is_none() {
-                    u.custom_connection_gateway_token = None;
-                }
-                u.custom_connection_gateway = gw;
-            }
-            if let Some(t) = patch.custom_connection_gateway_token {
-                detail.insert("custom_connection_gateway_token".into(), json!("changed"));
-                u.custom_connection_gateway_token = t;
-            }
-            let u = u.clone();
-            audit(
-                f,
-                &actor,
-                "user.update",
-                "user",
-                id,
-                serde_json::Value::Object(detail),
-            );
-            Ok(admin_user(f, &u))
-        })
+    pub async fn admin_update_user(&self, viewer: &Viewer, id: i64, patch: AdminUserPatch) -> BResult<AdminUser> {
+        let (_, actor) = self.actor(viewer).await?;
+        let patch = admin::UserPatch {
+            is_active: patch.is_active,
+            is_staff: patch.is_staff,
+            is_superuser: patch.is_superuser,
+            force_pro: patch.force_pro,
+            custom_connection_gateway: patch.custom_connection_gateway,
+            custom_connection_gateway_token: patch.custom_connection_gateway_token,
+        };
+        Ok(admin_user(admin::update_user(&self.db, &actor, id, patch).await?))
     }
 
-    /// Returns the new token for the admin to pass on. MERGE: call tabby_core::admin::regenerate_token (audited).
     pub async fn admin_regenerate_token(&self, viewer: &Viewer, id: i64) -> BResult<String> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            f.next_id += 1;
-            let t = token(f.next_id * 104_729);
-            let u = f
-                .users
-                .iter_mut()
-                .find(|u| u.id == id)
-                .ok_or_else(BackendError::not_found)?;
-            u.config_sync_token = t.clone();
-            audit(f, &actor, "user.regenerate_token", "user", id, json!({}));
-            Ok(t)
-        })
+        let (_, actor) = self.actor(viewer).await?;
+        Ok(admin::regenerate_token(&self.db, &actor, id).await?)
     }
 
-    /// `confirm` must equal the username. MERGE: call tabby_core::admin::delete_user (audited).
-    pub async fn admin_delete_user(
-        &self,
-        viewer: &Viewer,
-        id: i64,
-        confirm: String,
-    ) -> BResult<()> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            let u = f
-                .users
-                .iter()
-                .find(|u| u.id == id)
-                .cloned()
-                .ok_or_else(BackendError::not_found)?;
-            if u.username != confirm {
-                return Err(BackendError::new(400, "Type the username to confirm."));
-            }
-            if u.id == actor.id {
-                return Err(BackendError::new(400, "You can't delete yourself."));
-            }
-            f.users.retain(|x| x.id != id);
-            f.configs.retain(|c| c.user_id != id);
-            audit(
-                f,
-                &actor,
-                "user.delete",
-                "user",
-                id,
-                json!({"username": u.username}),
-            );
-            Ok(())
-        })
+    /// `confirm` must equal the username.
+    pub async fn admin_delete_user(&self, viewer: &Viewer, id: i64, confirm: String) -> BResult<()> {
+        let (_, actor) = self.actor(viewer).await?;
+        let target = user::Entity::find_by_id(id)
+            .one(&self.db)
+            .await
+            .map_err(CoreError::from)?
+            .ok_or_else(BackendError::not_found)?;
+        if target.username != confirm {
+            return Err(BackendError::new(400, "Type the username to confirm."));
+        }
+        Ok(admin::delete_user(&self.db, &actor, id).await?)
     }
 
-    /// Refused when it's the user's last way to log in. MERGE: call tabby_core::admin::delete_social (audited).
-    pub async fn admin_delete_social(
-        &self,
-        viewer: &Viewer,
-        user_id: i64,
-        social_id: i64,
-    ) -> BResult<()> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            let u = f
-                .users
-                .iter_mut()
-                .find(|u| u.id == user_id)
-                .ok_or_else(BackendError::not_found)?;
-            if !u.social.iter().any(|s| s.id == social_id) {
-                return Err(BackendError::not_found());
-            }
-            if u.social.len() == 1 {
-                return Err(BackendError::new(
-                    400,
-                    "This is the user's last way to log in.",
-                ));
-            }
-            u.social.retain(|s| s.id != social_id);
-            audit(
-                f,
-                &actor,
-                "social.delete",
-                "user",
-                user_id,
-                json!({"social_id": social_id}),
-            );
-            Ok(())
-        })
+    /// Refused when it's the user's last way to log in.
+    pub async fn admin_delete_social(&self, viewer: &Viewer, user_id: i64, social_id: i64) -> BResult<()> {
+        let (_, actor) = self.actor(viewer).await?;
+        let social_id = i32::try_from(social_id).map_err(|_| BackendError::not_found())?;
+        Ok(admin::unlink_social(&self.db, &actor, user_id, social_id).await?)
     }
 
-    /// MERGE: call tabby_core::admin::delete_config (audited).
     pub async fn admin_delete_config(&self, viewer: &Viewer, id: i64) -> BResult<()> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            let before = f.configs.len();
-            f.configs.retain(|c| c.id != id);
-            if before == f.configs.len() {
-                return Err(BackendError::not_found());
-            }
-            audit(f, &actor, "config.delete", "config", id, json!({}));
-            Ok(())
-        })
+        let (_, actor) = self.actor(viewer).await?;
+        Ok(admin::delete_config(&self.db, &actor, id).await?)
     }
 
-    /// MERGE: call tabby_core::roles::list (with rules and grants).
     pub async fn admin_roles(&self, viewer: &Viewer) -> BResult<Vec<Role>> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            Ok(f.roles.clone())
-        })
+        self.actor(viewer).await?;
+        let infos = roles::list(&self.db).await?;
+        let grants = roles::grant::Entity::find().all(&self.db).await.map_err(CoreError::from)?;
+        let ids: Vec<i64> = grants.iter().map(|g| g.user_id).collect();
+        let names: BTreeMap<i64, String> = user::Entity::find()
+            .filter(user::Column::Id.is_in(ids))
+            .all(&self.db)
+            .await
+            .map_err(CoreError::from)?
+            .into_iter()
+            .map(|u| (u.id, u.username))
+            .collect();
+        Ok(infos
+            .into_iter()
+            .map(|info| {
+                let grants = grants
+                    .iter()
+                    .filter(|g| g.role_id == info.role.id)
+                    .map(|g| RoleGrant {
+                        user_id: g.user_id,
+                        username: names.get(&g.user_id).cloned().unwrap_or_default(),
+                        granted_by: Some(g.granted_by.clone()).filter(|b| !b.is_empty()),
+                        granted_at: drf_datetime(&g.granted_at),
+                    })
+                    .collect();
+                role_of(info.role, info.rules.into_iter().map(role_rule).collect(), grants)
+            })
+            .collect())
     }
 
-    /// Superuser only; exactly one default. MERGE: call tabby_core::roles::save (audited).
+    async fn role(&self, viewer: &Viewer, id: i64) -> BResult<Role> {
+        self.admin_roles(viewer).await?.into_iter().find(|r| r.id == id).ok_or_else(BackendError::not_found)
+    }
+
+    /// Superuser only; exactly one default.
     pub async fn admin_save_role(&self, viewer: &Viewer, input: RoleInput) -> BResult<Role> {
-        self.with(|f| {
-            let actor = superuser(f, viewer)?;
-            let name = input.name.trim().to_owned();
-            if name.is_empty() {
-                return Err(BackendError::new(400, "A role needs a name."));
-            }
-            if f.roles
-                .iter()
-                .any(|r| r.name == name && Some(r.id) != input.id)
-            {
-                return Err(BackendError::new(400, "A role with this name exists."));
-            }
-            if input.is_default {
-                f.roles.iter_mut().for_each(|r| r.is_default = false);
-            }
-            let id = match input.id {
-                Some(id) => id,
-                None => {
-                    f.next_id += 1;
-                    f.roles.push(Role {
-                        id: f.next_id,
-                        name: String::new(),
-                        description: String::new(),
-                        max_connections: None,
-                        upgrade_text: String::new(),
-                        upgrade_url: None,
-                        is_default: false,
-                        rules: vec![],
-                        grants: vec![],
-                    });
-                    f.next_id
-                }
-            };
-            let r = f
-                .roles
-                .iter_mut()
-                .find(|r| r.id == id)
-                .ok_or_else(BackendError::not_found)?;
-            r.name = name;
-            r.description = input.description;
-            r.max_connections = input.max_connections;
-            r.upgrade_text = input.upgrade_text;
-            r.upgrade_url = input.upgrade_url.filter(|u| !u.trim().is_empty());
-            r.is_default = input.is_default || r.is_default;
-            let r = r.clone();
-            if !f.roles.iter().any(|r| r.is_default) {
-                f.roles[0].is_default = true;
-            }
-            audit(
-                f,
-                &actor,
-                "role.save",
-                "role",
-                id,
-                json!({"max_connections": r.max_connections}),
-            );
-            Ok(r)
-        })
+        let (_, actor) = self.superuser(viewer).await?;
+        let fields = RoleFields {
+            name: input.name,
+            description: input.description,
+            max_connections: input.max_connections,
+            upgrade_text: input.upgrade_text,
+            upgrade_url: input.upgrade_url.unwrap_or_default(),
+            is_default: input.is_default,
+        };
+        // FOLLOW-UP: admin::save_role, which audits in the same transaction
+        let (model, action) = match input.id {
+            Some(id) => (roles::update(&self.db, id, fields).await?, "role.update"),
+            None => (roles::create(&self.db, fields).await?, "role.create"),
+        };
+        self.record(&actor, action, "role", model.id, json!({"name": model.name})).await?;
+        self.role(viewer, model.id).await
     }
 
-    /// The default role can't go. MERGE: call tabby_core::roles::delete (audited).
     pub async fn admin_delete_role(&self, viewer: &Viewer, id: i64) -> BResult<()> {
-        self.with(|f| {
-            let actor = superuser(f, viewer)?;
-            let r = f
-                .roles
-                .iter()
-                .find(|r| r.id == id)
-                .ok_or_else(BackendError::not_found)?;
-            if r.is_default {
-                return Err(BackendError::new(
-                    400,
-                    "Make another role the default first.",
-                ));
-            }
-            f.roles.retain(|r| r.id != id);
-            audit(f, &actor, "role.delete", "role", id, json!({}));
-            Ok(())
-        })
+        let (_, actor) = self.superuser(viewer).await?;
+        // FOLLOW-UP: admin::remove_role
+        let role = roles::remove(&self.db, id).await?;
+        self.record(&actor, "role.remove", "role", id, json!({"name": role.name})).await
     }
 
-    /// `params` is JSON as typed in the form. MERGE: call tabby_core::roles::add_rule (validates per kind, audited).
-    pub async fn admin_add_rule(
-        &self,
-        viewer: &Viewer,
-        role_id: i64,
-        kind: String,
-        params: String,
-    ) -> BResult<RoleRule> {
-        self.with(|f| {
-            let actor = superuser(f, viewer)?;
-            let params = parse_rule(&kind, &params)?;
-            f.next_id += 1;
-            let rule = RoleRule {
-                id: f.next_id,
-                kind,
-                params,
-            };
-            let r = f
-                .roles
-                .iter_mut()
-                .find(|r| r.id == role_id)
-                .ok_or_else(BackendError::not_found)?;
-            r.rules.push(rule.clone());
-            audit(
-                f,
-                &actor,
-                "role.rule_add",
-                "role",
-                role_id,
-                json!({"kind": rule.kind}),
-            );
-            Ok(rule)
-        })
+    /// `params` is JSON as typed in the form.
+    pub async fn admin_add_rule(&self, viewer: &Viewer, role_id: i64, kind: String, params: String) -> BResult<RoleRule> {
+        let (_, actor) = self.superuser(viewer).await?;
+        let kind = rule_kind(&kind, &params)?;
+        // FOLLOW-UP: admin::add_rule
+        let rule = roles::add_rule(&self.db, role_id, kind).await?;
+        let out = role_rule(rule);
+        self.record(&actor, "role.add_rule", "role", role_id, json!({"rule_id": out.id, "kind": out.kind})).await?;
+        Ok(out)
     }
 
-    /// MERGE: call tabby_core::roles::remove_rule (audited).
     pub async fn admin_remove_rule(&self, viewer: &Viewer, rule_id: i64) -> BResult<()> {
-        self.with(|f| {
-            let actor = superuser(f, viewer)?;
-            let role = f
-                .roles
-                .iter_mut()
-                .find(|r| r.rules.iter().any(|x| x.id == rule_id))
-                .ok_or_else(BackendError::not_found)?;
-            role.rules.retain(|x| x.id != rule_id);
-            let role_id = role.id;
-            audit(
-                f,
-                &actor,
-                "role.rule_remove",
-                "role",
-                role_id,
-                json!({"rule_id": rule_id}),
-            );
-            Ok(())
+        let (_, actor) = self.superuser(viewer).await?;
+        // FOLLOW-UP: admin::remove_rule
+        let rule = roles::remove_rule(&self.db, rule_id).await?;
+        let detail = json!({"rule_id": rule_id, "kind": rule.kind.name()});
+        self.record(&actor, "role.remove_rule", "role", rule.role_id, detail).await
+    }
+
+    /// Usernames the rule would match, before saving it.
+    pub async fn admin_preview_rule(&self, viewer: &Viewer, kind: String, params: String) -> BResult<Vec<String>> {
+        self.actor(viewer).await?;
+        let kind = rule_kind(&kind, &params)?;
+        let users = roles::preview(&self.db, sponsors::Sponsors::shared(), &kind).await?;
+        Ok(users.into_iter().map(|u| u.username).collect())
+    }
+
+    pub async fn admin_grant(&self, viewer: &Viewer, role_id: i64, username: String) -> BResult<RoleGrant> {
+        let (me, actor) = self.superuser(viewer).await?;
+        let target = admin::find_user(&self.db, username.trim()).await?;
+        // FOLLOW-UP: admin::grant_role
+        if !roles::grant(&self.db, target.id, role_id, &me.username).await? {
+            return Err(BackendError::new(400, format!("{} already has this role by hand.", target.username)));
+        }
+        self.record(&actor, "role.grant", "user", target.id, json!({"role_id": role_id})).await?;
+        Ok(RoleGrant {
+            user_id: target.id,
+            username: target.username,
+            granted_by: Some(me.username),
+            granted_at: drf_datetime(&tabby_core::util::now()),
         })
     }
 
-    /// Usernames the rule would match, before saving it. MERGE: call tabby_core::roles::preview_rule.
-    pub async fn admin_preview_rule(
-        &self,
-        viewer: &Viewer,
-        kind: String,
-        params: String,
-    ) -> BResult<Vec<String>> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            parse_rule(&kind, &params)?;
-            Ok(f.users
-                .iter()
-                .filter(|u| match kind.as_str() {
-                    "staff" => u.is_staff,
-                    "logged_in" => true,
-                    "github_sponsor" => u.github_username.is_some() && u.force_pro,
-                    _ => u.social.iter().any(|s| s.groups_refreshed_at.is_some()),
-                })
-                .map(|u| u.username.clone())
-                .collect())
-        })
-    }
-
-    /// MERGE: call tabby_core::roles::grant (audited).
-    pub async fn admin_grant(
-        &self,
-        viewer: &Viewer,
-        role_id: i64,
-        username: String,
-    ) -> BResult<RoleGrant> {
-        self.with(|f| {
-            let actor = superuser(f, viewer)?;
-            let u = f
-                .users
-                .iter()
-                .find(|u| u.username == username.trim())
-                .cloned()
-                .ok_or_else(|| BackendError::new(404, "No such user."))?;
-            let grant = RoleGrant {
-                user_id: u.id,
-                username: u.username.clone(),
-                granted_by: Some(actor.username.clone()),
-                granted_at: now(),
-            };
-            let r = f
-                .roles
-                .iter_mut()
-                .find(|r| r.id == role_id)
-                .ok_or_else(BackendError::not_found)?;
-            if r.grants.iter().any(|g| g.user_id == u.id) {
-                return Err(BackendError::new(400, "Already granted."));
-            }
-            r.grants.push(grant.clone());
-            audit(
-                f,
-                &actor,
-                "role.grant",
-                "role",
-                role_id,
-                json!({"user_id": u.id}),
-            );
-            Ok(grant)
-        })
-    }
-
-    /// MERGE: call tabby_core::roles::revoke (audited).
     pub async fn admin_revoke(&self, viewer: &Viewer, role_id: i64, user_id: i64) -> BResult<()> {
-        self.with(|f| {
-            let actor = superuser(f, viewer)?;
-            let r = f
-                .roles
-                .iter_mut()
-                .find(|r| r.id == role_id)
-                .ok_or_else(BackendError::not_found)?;
-            r.grants.retain(|g| g.user_id != user_id);
-            audit(
-                f,
-                &actor,
-                "role.revoke",
-                "role",
-                role_id,
-                json!({"user_id": user_id}),
-            );
-            Ok(())
-        })
+        let (_, actor) = self.superuser(viewer).await?;
+        // FOLLOW-UP: admin::revoke_role
+        if !roles::revoke(&self.db, user_id, role_id).await? {
+            return Err(BackendError::not_found());
+        }
+        self.record(&actor, "role.revoke", "user", user_id, json!({"role_id": role_id})).await
     }
 
-    /// MERGE: call tabby_core::admin::duplicates (same verified email, or same name on one provider).
     pub async fn admin_duplicates(&self, viewer: &Viewer) -> BResult<Vec<DuplicatePair>> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            let mut out = vec![];
-            for (i, a) in f.users.iter().enumerate() {
-                for b in &f.users[i + 1..] {
-                    if !a.email.is_empty() && a.email.trim().eq_ignore_ascii_case(b.email.trim()) {
-                        out.push(DuplicatePair {
-                            a: admin_user(f, a),
-                            b: admin_user(f, b),
-                            reason: format!("same email {}", a.email.to_lowercase()),
-                        });
-                    }
-                }
-            }
-            Ok(out)
-        })
-    }
-
-    /// MERGE: call tabby_core::admin::merge(loser, survivor) (§3.4 step 5, audited).
-    pub async fn admin_merge(
-        &self,
-        viewer: &Viewer,
-        loser: i64,
-        survivor: i64,
-    ) -> BResult<MergeResult> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            if loser == survivor {
-                return Err(BackendError::new(400, "Pick two different users."));
-            }
-            let l = f
-                .users
-                .iter()
-                .find(|u| u.id == loser)
-                .cloned()
-                .ok_or_else(BackendError::not_found)?;
-            if !f.users.iter().any(|u| u.id == survivor) {
-                return Err(BackendError::not_found());
-            }
-            let mut moved_configs = 0;
-            for c in f.configs.iter_mut().filter(|c| c.user_id == loser) {
-                c.user_id = survivor;
-                moved_configs += 1;
-            }
-            let s = f
-                .users
-                .iter_mut()
-                .find(|u| u.id == survivor)
-                .ok_or_else(BackendError::not_found)?;
-            s.social.extend(l.social.iter().cloned());
-            if s.active_config.is_none() {
-                s.active_config = l.active_config;
-            }
-            f.users.retain(|u| u.id != loser);
-            audit(
-                f,
-                &actor,
-                "user.merge",
-                "user",
-                survivor,
-                json!({"loser": loser}),
-            );
-            Ok(MergeResult {
-                survivor_id: survivor,
-                moved_configs,
-                moved_social: l.social.len() as u32,
-                loser_token: l.config_sync_token,
+        self.actor(viewer).await?;
+        Ok(admin::find_duplicates(&self.db)
+            .await?
+            .into_iter()
+            .map(|p| DuplicatePair {
+                reason: p
+                    .reasons
+                    .iter()
+                    .map(|r| match r {
+                        admin::DuplicateReason::SameEmail { email } => format!("same email {email}"),
+                        admin::DuplicateReason::SameNameSameProvider { name, provider } => {
+                            format!("same name \"{name}\" on {provider}")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                a: admin_user(p.a),
+                b: admin_user(p.b),
             })
+            .collect())
+    }
+
+    pub async fn admin_merge(&self, viewer: &Viewer, loser: i64, survivor: i64) -> BResult<MergeResult> {
+        let (_, actor) = self.actor(viewer).await?;
+        let r = admin::merge_users(&self.db, &actor, loser, survivor, false).await?;
+        Ok(MergeResult {
+            survivor_id: r.survivor.id,
+            moved_configs: r.configs_moved.len() as u32,
+            moved_social: r.social_links_moved.len() as u32,
+            loser_token: r.loser_sync_token,
         })
     }
 
-    /// MERGE: call tabby_core::gateways::list.
     pub async fn admin_gateways(&self, viewer: &Viewer) -> BResult<Vec<Gateway>> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            Ok(f.gateways.clone())
-        })
+        self.actor(viewer).await?;
+        Ok(admin::list_gateways(&self.db).await?.into_iter().map(gateway_of).collect())
     }
 
-    /// MERGE: call tabby_core::gateways::save (audited).
-    pub async fn admin_save_gateway(
-        &self,
-        viewer: &Viewer,
-        input: GatewayInput,
-    ) -> BResult<Gateway> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            let host = input.host.trim().to_owned();
-            if host.is_empty() || host.contains('/') {
-                return Err(BackendError::new(
-                    400,
-                    "Enter a host name, without a scheme or path.",
-                ));
+    pub async fn admin_save_gateway(&self, viewer: &Viewer, input: GatewayInput) -> BResult<Gateway> {
+        let (_, actor) = self.actor(viewer).await?;
+        let info = match input.id {
+            Some(id) => {
+                let patch = admin::GatewayPatch {
+                    host: Some(input.host),
+                    port: Some(input.port.into()),
+                    admin_port: Some(input.admin_port.into()),
+                    secure: Some(input.secure),
+                    enabled: Some(input.enabled),
+                };
+                admin::edit_gateway(&self.db, &actor, id, patch).await?
             }
-            let id = input.id.unwrap_or_else(|| {
-                f.next_id += 1;
-                f.next_id
-            });
-            let gw = Gateway {
-                id,
-                host,
-                port: input.port,
-                admin_port: input.admin_port,
-                enabled: input.enabled,
-                secure: input.secure,
-            };
-            match f.gateways.iter_mut().find(|g| g.id == id) {
-                Some(g) => *g = gw.clone(),
-                None => f.gateways.push(gw.clone()),
+            None => {
+                let new = admin::NewGateway {
+                    host: input.host,
+                    port: input.port.into(),
+                    admin_port: input.admin_port.into(),
+                    secure: input.secure,
+                    enabled: input.enabled,
+                };
+                admin::add_gateway(&self.db, &actor, new).await?
             }
-            audit(
-                f,
-                &actor,
-                "gateway.save",
-                "gateway",
-                id,
-                json!({"enabled": gw.enabled}),
-            );
-            Ok(gw)
-        })
+        };
+        Ok(gateway_of(info))
     }
 
-    /// MERGE: call tabby_core::gateways::delete (audited).
     pub async fn admin_delete_gateway(&self, viewer: &Viewer, id: i64) -> BResult<()> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            f.gateways.retain(|g| g.id != id);
-            audit(f, &actor, "gateway.delete", "gateway", id, json!({}));
-            Ok(())
-        })
+        let (_, actor) = self.actor(viewer).await?;
+        Ok(admin::remove_gateway(&self.db, &actor, id).await?)
     }
 
-    /// TLS + websocket connect only, no token issued. MERGE: call tabby_core::gateways::probe.
     pub async fn admin_probe_gateway(&self, viewer: &Viewer, id: i64) -> BResult<ProbeResult> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            let g = f
-                .gateways
-                .iter()
-                .find(|g| g.id == id)
-                .ok_or_else(BackendError::not_found)?;
-            Ok(if g.enabled {
-                ProbeResult {
-                    ok: true,
-                    message: format!("TLS and websocket OK at wss://{}:{}", g.host, g.admin_port),
-                    millis: 42,
-                }
-            } else {
-                ProbeResult {
-                    ok: false,
-                    message: format!("Connection refused by {}:{}", g.host, g.admin_port),
-                    millis: 5000,
-                }
-            })
+        self.actor(viewer).await?;
+        // FOLLOW-UP: admin::probe_gateway
+        let g = gateway::Entity::find_by_id(id)
+            .one(&self.db)
+            .await
+            .map_err(CoreError::from)?
+            .ok_or_else(BackendError::not_found)?;
+        let client = tabby_core::gateways::GatewayClient::new(&self.settings.gateway_tls).map_err(CoreError::from)?;
+        let start = Instant::now();
+        let outcome = client.probe(&g).await;
+        let millis = start.elapsed().as_millis() as u64;
+        Ok(match outcome {
+            Ok(()) => ProbeResult { ok: true, message: "Reachable".into(), millis },
+            Err(e) => ProbeResult { ok: false, message: format!("{e:#}"), millis },
         })
     }
 
-    /// MERGE: call tabby_core::versions::list_detailed (size and install date from storage).
     pub async fn admin_versions(&self, viewer: &Viewer) -> BResult<Vec<AdminVersion>> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            let mut v = f.versions.clone();
-            logic::sort_versions(&mut v);
-            Ok(v.into_iter()
-                .map(|v| AdminVersion {
-                    version: v.version,
-                    plugins: v.plugins.len() as u32,
-                    size: Some(48_200_000),
-                    installed_at: Some("2026-11-02T09:14:00.000000Z".into()),
-                })
-                .collect())
-        })
+        self.actor(viewer).await?;
+        // Straight from storage: the catalog may be up to a minute stale
+        let mut list: Vec<Version> = versions::list(&self.storage)
+            .await?
+            .into_iter()
+            .map(|v| Version { version: v.version, plugins: v.plugins })
+            .collect();
+        logic::sort_versions(&mut list);
+        Ok(list
+            .into_iter()
+            .map(|v| AdminVersion { version: v.version, plugins: v.plugins.len() as u32, size: None, installed_at: None })
+            .collect())
     }
 
-    /// Starts a background install and returns its job. MERGE: call tabby_core::versions::install (job registry).
+    /// Starts a background install and returns its job.
     pub async fn admin_install_version(&self, viewer: &Viewer, version: String) -> BResult<Job> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            let version = version.trim().to_owned();
-            if semver::Version::parse(&version).is_err() {
-                return Err(BackendError::new(400, "Not a semver version."));
+        let (_, actor) = self.actor(viewer).await?;
+        let version = version.trim().to_owned();
+        versions::validate(&version)?;
+        let job = {
+            let mut jobs = self.jobs.lock().expect("jobs lock");
+            if jobs.all.values().any(|j| j.version == version && j.state == JobState::Running) {
+                return Err(BackendError::new(409, format!("{version} is already being installed.")));
             }
-            f.next_id += 1;
+            jobs.next += 1;
             let job = Job {
-                id: f.next_id,
+                id: jobs.next,
                 version: version.clone(),
                 state: JobState::Running,
                 progress: 0,
                 message: "Downloading packages".into(),
             };
-            f.jobs.insert(job.id, job.clone());
-            audit(
-                f,
-                &actor,
-                "version.install",
-                "version",
-                0,
-                json!({"version": version}),
-            );
-            Ok(job)
-        })
-    }
-
-    /// MERGE: call tabby_core::versions::job(id).
-    pub async fn admin_job(&self, viewer: &Viewer, id: i64) -> BResult<Job> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            // The fake advances a quarter per poll so the UI's progress bar can be seen moving
-            let job = f.jobs.get_mut(&id).ok_or_else(BackendError::not_found)?;
-            if job.state == JobState::Running {
-                job.progress = (job.progress + 25).min(100);
-                if job.progress == 100 {
-                    job.state = JobState::Done;
-                    job.message = "Installed".into();
+            jobs.all.insert(job.id, job.clone());
+            job
+        };
+        let (db, storage, catalog, jobs) = (self.db.clone(), self.storage.clone(), self.catalog.clone(), self.jobs.clone());
+        let registry = self.settings.npm_registry.clone();
+        let id = job.id;
+        tokio::spawn(async move {
+            let result = versions::add(&storage, &registry, &version).await;
+            let (state, message) = match result {
+                Ok(()) => {
+                    catalog.invalidate().await;
+                    // FOLLOW-UP: admin::install_version, which audits itself
+                    let detail = json!({"version": version});
+                    if let Err(e) = audit::record(&db, &actor, "version.install", "version", Some(version.clone()), detail).await {
+                        tracing::error!("auditing version.install: {e}");
+                    }
+                    (JobState::Done, "Installed".to_owned())
                 }
+                Err(e) => {
+                    tracing::warn!("installing {version}: {e}");
+                    (JobState::Failed, BackendError::from(e).message)
+                }
+            };
+            if let Some(j) = jobs.lock().expect("jobs lock").all.get_mut(&id) {
+                j.state = state;
+                j.progress = 100;
+                j.message = message;
             }
-            let job = job.clone();
-            if job.state == JobState::Done && !f.versions.iter().any(|v| v.version == job.version) {
-                let plugins = f
-                    .versions
-                    .first()
-                    .map(|v| v.plugins.clone())
-                    .unwrap_or_default();
-                f.versions.push(Version {
-                    version: job.version.clone(),
-                    plugins,
-                });
-            }
-            Ok(job)
-        })
+        });
+        Ok(job)
     }
 
-    /// MERGE: call tabby_core::versions::remove (audited).
+    pub async fn admin_job(&self, viewer: &Viewer, id: i64) -> BResult<Job> {
+        self.actor(viewer).await?;
+        self.jobs.lock().expect("jobs lock").all.get(&id).cloned().ok_or_else(BackendError::not_found)
+    }
+
     pub async fn admin_delete_version(&self, viewer: &Viewer, version: String) -> BResult<()> {
-        self.with(|f| {
-            let actor = staff(f, viewer)?;
-            f.versions.retain(|v| v.version != version);
-            audit(
-                f,
-                &actor,
-                "version.delete",
-                "version",
-                0,
-                json!({"version": version}),
-            );
-            Ok(())
-        })
-    }
-
-    /// Newest first. MERGE: call tabby_core::audit::list(actor, action, page).
-    pub async fn admin_audit(
-        &self,
-        viewer: &Viewer,
-        actor: String,
-        action: String,
-        page: u32,
-    ) -> BResult<Page<AuditEntry>> {
-        self.with(|f| {
-            staff(f, viewer)?;
-            let (actor, action) = (actor.trim().to_lowercase(), action.trim().to_lowercase());
-            let rows: Vec<_> = f
-                .audit
-                .iter()
-                .rev()
-                .filter(|e| {
-                    actor.is_empty()
-                        || e.actor
-                            .as_deref()
-                            .is_some_and(|a| a.to_lowercase().contains(&actor))
-                })
-                .filter(|e| action.is_empty() || e.action.contains(&action))
-                .cloned()
-                .collect();
-            Ok(paginate(rows, page))
-        })
-    }
-}
-
-fn staff(f: &Fake, viewer: &Viewer) -> BResult<FakeUser> {
-    let id = viewer.user_id.ok_or_else(BackendError::not_logged_in)?;
-    f.users
-        .iter()
-        .find(|u| u.id == id && u.is_active && u.is_staff)
-        .cloned()
-        .ok_or_else(BackendError::forbidden)
-}
-
-fn superuser(f: &Fake, viewer: &Viewer) -> BResult<FakeUser> {
-    let u = staff(f, viewer)?;
-    if u.is_superuser {
-        Ok(u)
-    } else {
-        Err(BackendError::new(403, "Changing roles needs a superuser."))
-    }
-}
-
-fn audit(
-    f: &mut Fake,
-    actor: &FakeUser,
-    action: &str,
-    target_type: &str,
-    target_id: i64,
-    detail: serde_json::Value,
-) {
-    f.next_id += 1;
-    f.audit.push(AuditEntry {
-        id: f.next_id,
-        at: now(),
-        actor: Some(actor.username.clone()),
-        actor_kind: "web".into(),
-        action: action.into(),
-        target_type: target_type.into(),
-        target_id: target_id.to_string(),
-        detail,
-    });
-}
-
-fn parse_rule(kind: &str, params: &str) -> BResult<serde_json::Value> {
-    let v: serde_json::Value = if params.trim().is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str(params)
-            .map_err(|e| BackendError::new(400, format!("Parameters aren't JSON: {e}")))?
-    };
-    let need = |key: &str| {
-        v.get(key)
-            .is_some()
-            .then_some(())
-            .ok_or_else(|| BackendError::new(400, format!("{kind} needs \"{key}\"")))
-    };
-    match kind {
-        "github_sponsor" => need("accounts")?,
-        "oidc_group" => {
-            need("provider")?;
-            need("group")?
+        let (_, actor) = self.actor(viewer).await?;
+        versions::validate(&version)?;
+        if !versions::remove(&self.storage, &version).await? {
+            return Err(BackendError::not_found());
         }
-        "staff" | "logged_in" => {}
-        _ => return Err(BackendError::new(400, "Unknown rule kind.")),
+        self.catalog.invalidate().await;
+        // FOLLOW-UP: admin::remove_version
+        audit::record(&self.db, &actor, "version.remove", "version", Some(version.clone()), json!({"version": version}))
+            .await?;
+        Ok(())
     }
-    Ok(v)
+
+    /// Newest first. `actor` is a username or `cli`; `action` an exact name or a prefix ending in `.`.
+    pub async fn admin_audit(&self, viewer: &Viewer, actor: String, action: String, page: u32) -> BResult<Page<AuditEntry>> {
+        self.actor(viewer).await?;
+        let mut filter = AuditFilter {
+            action: Some(action.trim().to_owned()).filter(|a| !a.is_empty()),
+            ..Default::default()
+        };
+        match actor.trim() {
+            "" => {}
+            "cli" => filter.actor_kind = Some(ActorKind::Cli),
+            name => match admin::find_user(&self.db, name).await {
+                Ok(u) => filter.actor_id = Some(u.id),
+                Err(CoreError::NotFound) => return Ok(Page { items: vec![], page: 1, pages: 1, total: 0 }),
+                Err(e) => return Err(e.into()),
+            },
+        }
+        let p = audit::list(&self.db, &filter, admin::PageRequest::new(page.into(), PAGE_SIZE)).await?;
+        Ok(page_of(p, |e| AuditEntry {
+            id: e.id,
+            at: drf_datetime(&e.at),
+            actor: e.actor_name.or_else(|| (e.actor_kind == "cli").then(|| "cli".to_owned())),
+            actor_kind: e.actor_kind,
+            action: e.action,
+            target_type: e.target_type,
+            target_id: e.target_id.unwrap_or_default(),
+            detail: e.detail,
+        }))
+    }
+
+    async fn record(&self, actor: &Actor, action: &str, target_type: &str, target_id: i64, detail: Value) -> BResult<()> {
+        Ok(audit::record(&self.db, actor, action, target_type, Some(target_id.to_string()), detail).await?)
+    }
 }
 
-fn paginate<T>(rows: Vec<T>, page: u32) -> Page<T> {
-    let total = rows.len() as u64;
-    let pages = rows.len().div_ceil(PAGE_SIZE).max(1) as u32;
-    let page = page.clamp(1, pages);
-    let items = rows
-        .into_iter()
-        .skip((page as usize - 1) * PAGE_SIZE)
-        .take(PAGE_SIZE)
-        .collect();
-    Page {
-        items,
-        page,
-        pages,
-        total,
-    }
-}
-
-fn public_config(c: &FakeConfig) -> Config {
+fn public_config(c: tabby_core::entities::config::Model) -> Config {
     Config {
         id: c.id,
-        name: c.name.clone(),
-        last_used_with_version: c.last_used_with_version.clone(),
-        created_at: c.created_at.clone(),
-        modified_at: c.modified_at.clone(),
+        name: c.name,
+        last_used_with_version: c.last_used_with_version,
+        created_at: drf_datetime(&c.created_at),
+        modified_at: drf_datetime(&c.modified_at),
     }
 }
 
-fn admin_user(f: &Fake, u: &FakeUser) -> AdminUser {
+fn admin_user(s: admin::UserSummary) -> AdminUser {
     AdminUser {
-        id: u.id,
-        username: u.username.clone(),
-        email: u.email.clone(),
-        is_active: u.is_active,
-        is_staff: u.is_staff,
-        is_superuser: u.is_superuser,
-        force_pro: u.force_pro,
-        date_joined: u.date_joined.clone(),
-        last_login: u.last_login.clone(),
-        config_count: f.configs.iter().filter(|c| c.user_id == u.id).count() as u32,
+        id: s.id,
+        username: s.username,
+        email: s.email,
+        is_active: s.is_active,
+        is_staff: s.is_staff,
+        is_superuser: s.is_superuser,
+        force_pro: s.force_pro,
+        date_joined: drf_datetime(&s.date_joined),
+        last_login: s.last_login.as_ref().map(drf_datetime),
+        config_count: s.configs as u32,
     }
 }
 
-fn default_limit(f: &Fake) -> Option<u32> {
-    f.roles
-        .iter()
-        .find(|r| r.is_default)
-        .and_then(|r| r.max_connections)
+fn page_of<T, U>(p: admin::Page<T>, f: impl FnMut(T) -> U) -> Page<U> {
+    let pages = p.pages().max(1) as u32;
+    Page { page: p.page as u32, pages, total: p.total, items: p.items.into_iter().map(f).collect() }
 }
 
-fn effective_roles(f: &Fake, u: &FakeUser) -> Vec<EffectiveRole> {
-    let mut out = vec![];
-    for r in &f.roles {
-        let source = if r.is_default {
-            Some("default".to_owned())
-        } else if r.grants.iter().any(|g| g.user_id == u.id) {
-            Some("manual grant".to_owned())
-        } else {
-            r.rules
-                .iter()
-                .find(|rule| match rule.kind.as_str() {
-                    "staff" => u.is_staff,
-                    "logged_in" => true,
-                    _ => false,
-                })
-                .map(|rule| format!("{} #{}", rule.kind, rule.id))
-        };
-        if let Some(source) = source {
-            out.push(EffectiveRole {
-                role_id: r.id,
-                name: r.name.clone(),
-                max_connections: r.max_connections,
-                source,
-            });
-        }
+fn limit_of(n: Option<i32>) -> Option<u32> {
+    n.map(|n| u32::try_from(n).unwrap_or(0))
+}
+
+fn reason_text(r: &Reason) -> String {
+    match r {
+        Reason::Default => "default".into(),
+        Reason::Rule(rule) => format!("{} #{}", rule.kind.name(), rule.id),
+        Reason::Grant { .. } => "manual grant".into(),
     }
-    out
 }
 
-/// The most generous role wins; any unlimited one makes it unlimited (§3.9).
-fn connection_limit(f: &Fake, u: &FakeUser) -> Option<u32> {
-    let roles = effective_roles(f, u);
-    if roles.iter().any(|r| r.max_connections.is_none()) {
-        return None;
+/// The rule's parameters as the form shows them: its JSON without the `kind` tag.
+fn role_rule(r: roles::Rule) -> RoleRule {
+    let mut params = serde_json::to_value(&r.kind).unwrap_or(Value::Null);
+    if let Some(o) = params.as_object_mut() {
+        o.remove("kind");
     }
-    roles.iter().filter_map(|r| r.max_connections).max()
+    RoleRule { id: r.id, kind: r.kind.name().into(), params }
 }
 
-fn public_user(f: &Fake, u: &FakeUser) -> User {
-    let limit = connection_limit(f, u);
-    User {
-        id: u.id,
-        username: u.username.clone(),
-        active_config: u.active_config,
-        custom_connection_gateway: u.custom_connection_gateway.clone(),
-        custom_connection_gateway_token: u.custom_connection_gateway_token.clone(),
-        config_sync_token: u.config_sync_token.clone(),
-        is_pro: limit.is_none(),
-        is_sponsor: false,
-        github_username: u.github_username.clone(),
-        is_staff: u.is_staff,
-        roles: effective_roles(f, u).into_iter().map(|r| r.name).collect(),
-        connection_limit: limit,
+fn rule_kind(kind: &str, params: &str) -> BResult<RuleKind> {
+    let mut v: Value = if params.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(params).map_err(|e| BackendError::new(400, format!("Parameters aren't valid JSON: {e}")))?
+    };
+    let o = v.as_object_mut().ok_or_else(|| BackendError::new(400, "Parameters must be a JSON object."))?;
+    o.insert("kind".into(), Value::String(kind.trim().to_owned()));
+    serde_json::from_value(v).map_err(|e| BackendError::new(400, format!("Parameters don't fit {kind}: {e}")))
+}
+
+fn role_of(r: roles::role::Model, rules: Vec<RoleRule>, grants: Vec<RoleGrant>) -> Role {
+    Role {
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        max_connections: limit_of(r.max_connections),
+        upgrade_text: r.upgrade_text,
+        upgrade_url: Some(r.upgrade_url).filter(|u| !u.trim().is_empty()),
+        is_default: r.is_default,
+        rules,
+        grants,
+    }
+}
+
+fn gateway_of(g: admin::GatewayInfo) -> Gateway {
+    Gateway {
+        id: g.id,
+        host: g.host,
+        port: u16::try_from(g.port).unwrap_or(0),
+        admin_port: u16::try_from(g.admin_port).unwrap_or(0),
+        enabled: g.enabled,
+        secure: g.secure,
     }
 }
 
@@ -1400,100 +773,34 @@ fn public_user(f: &Fake, u: &FakeUser) -> User {
 mod tests {
     use super::*;
 
-    fn run<T>(fut: impl std::future::Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(fut)
-    }
-
-    const ALICE: Viewer = Viewer { user_id: Some(1) };
-    const DAVE: Viewer = Viewer { user_id: Some(4) };
-
     #[test]
-    fn configs_are_owner_scoped() {
-        let b = Backend::fake();
-        run(async {
-            assert_eq!(b.delete_config(&DAVE, 10).await.unwrap_err().status, 404);
-            assert_eq!(
-                b.select_config(&DAVE, 13, None).await.unwrap_err().status,
-                404
-            );
-            assert!(
-                b.select_config(&DAVE, 12, Some("1.0.170".into()))
-                    .await
-                    .is_ok()
-            );
-        });
+    fn rule_kind_takes_form_json() {
+        let k = rule_kind("github_sponsor", r#"{"accounts":["Eugeny"],"min_monthly_usd":5}"#).unwrap();
+        assert_eq!(k, RuleKind::GithubSponsor { accounts: vec!["Eugeny".into()], min_monthly_usd: 5 });
+        assert_eq!(rule_kind("staff", "").unwrap(), RuleKind::Staff);
+        assert_eq!(rule_kind("staff", "[]").unwrap_err().status, 400);
+        assert_eq!(rule_kind("oidc_group", "{}").unwrap_err().status, 400);
     }
 
     #[test]
-    fn admin_refused_for_non_staff_and_anonymous() {
-        let b = Backend::fake();
-        run(async {
-            assert_eq!(
-                b.admin_users(&DAVE, String::new(), 1)
-                    .await
-                    .unwrap_err()
-                    .status,
-                403
-            );
-            assert_eq!(
-                b.admin_users(&Viewer::default(), String::new(), 1)
-                    .await
-                    .unwrap_err()
-                    .status,
-                403
-            );
-            assert_eq!(
-                b.admin_users(&ALICE, String::new(), 1).await.unwrap().total,
-                4
-            );
+    fn role_rule_drops_the_tag() {
+        let r = role_rule(roles::Rule {
+            id: 3,
+            role_id: 1,
+            kind: RuleKind::OidcGroup { provider: "oidc".into(), group: "ops".into() },
         });
+        assert_eq!(r.kind, "oidc_group");
+        assert_eq!(r.params, json!({"provider": "oidc", "group": "ops"}));
     }
 
     #[test]
-    fn delete_user_needs_typed_username_and_is_audited() {
-        let b = Backend::fake();
-        run(async {
-            assert_eq!(
-                b.admin_delete_user(&ALICE, 6, "eri".into())
-                    .await
-                    .unwrap_err()
-                    .status,
-                400
-            );
-            b.admin_delete_user(&ALICE, 6, "erin".into()).await.unwrap();
-            let log = b
-                .admin_audit(&ALICE, String::new(), "user.delete".into(), 1)
-                .await
-                .unwrap();
-            assert_eq!(log.items.len(), 1);
-        });
-    }
-
-    #[test]
-    fn merge_moves_configs_and_reports_loser_token() {
-        let b = Backend::fake();
-        run(async {
-            let dups = b.admin_duplicates(&ALICE).await.unwrap();
-            assert_eq!(dups.len(), 1);
-            let r = b.admin_merge(&ALICE, 5, 4).await.unwrap();
-            assert_eq!(r.survivor_id, 4);
-            assert_eq!(r.loser_token.len(), 128);
-            assert!(b.admin_duplicates(&ALICE).await.unwrap().is_empty());
-        });
-    }
-
-    #[test]
-    fn session_state_sorts_versions_and_offers_upgrades() {
-        let b = Backend::fake();
-        run(async {
-            let s = b.session_state(&Viewer::default()).await.unwrap();
-            assert_eq!(s.versions[0].version, "1.0.187-nightly.1");
-            assert_eq!(s.connection_limit, Some(3));
-            assert_eq!(s.upgrade_offers.len(), 2);
-            assert!(s.user.is_none() && s.configs.is_empty());
-        });
+    fn core_errors_keep_their_status_and_hide_internals() {
+        assert_eq!(BackendError::from(CoreError::NotFound).status, 404);
+        assert_eq!(BackendError::from(CoreError::Forbidden).status, 403);
+        let e = BackendError::from(CoreError::field("social", "This is your last way to log in."));
+        assert_eq!((e.status, e.message.as_str()), (400, "This is your last way to log in."));
+        let e = BackendError::from(CoreError::Other(anyhow::anyhow!("db password=hunter2")));
+        assert_eq!(e.status, 500);
+        assert!(!e.message.contains("hunter2"));
     }
 }

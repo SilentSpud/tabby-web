@@ -1,14 +1,14 @@
-// Look-and-feel capture (plan §4.1): screenshots the Leptos UI over the dev server's fake backend at three widths
-// and writes a review page beside the Angular baselines. No pixel threshold; a person signs off.
+// Look-and-feel capture (plan §4.1): screenshots the Leptos UI on the real server (`e2e/server.ts`: SQLite, a real
+// Tabby install, GitHub mocked) at three widths and writes a review page beside the Angular baselines. No pixel
+// threshold; a person signs off.
 //
-//   cargo leptos watch            # or serve; the dev server on 127.0.0.1:3000
-//   bun run test:look             # from bridge/
+//   cargo leptos build && cd bridge && bun run test:look
 import { chromium } from 'playwright'
-import type { Page } from 'playwright'
+import type { Browser, BrowserContext, Page } from 'playwright'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { login, startServer } from '../e2e/server'
 
-const BASE = process.env.LOOK_URL ?? 'http://127.0.0.1:3000'
 const OUT = resolve(import.meta.dir, '../../crates/app/tests/look')
 const SHOTS = join(OUT, 'shots')
 const BASELINE = '../fixtures/baseline'
@@ -18,10 +18,8 @@ const WIDTHS: Array<[string, number, number]> = [['1440', 1440, 900], ['900', 90
 interface Scene {
   name: string
   title: string
-  as: string            // dev login: 'anon' or a fake user id
+  as: 'anon' | 'dave' | 'alice-gh'   // a GitHub persona; dave is a plain user, alice-gh the seeded superuser
   path: string
-  versions?: boolean
-  providers?: number
   act?: (page: Page) => Promise<void>
   baseline?: string     // baseline file stem, without -desktop/-mobile
 }
@@ -34,15 +32,13 @@ const open = (label: string) => async (page: Page): Promise<void> => {
 
 const SCENES: Scene[] = [
   { name: 'app-anonymous', title: '/ anonymous', as: 'anon', path: '/', baseline: 'app-anonymous' },
-  { name: 'app', title: '/ logged in', as: '4', path: '/', baseline: 'app' },
-  { name: 'app-no-versions', title: '/ logged in, no versions', as: '4', path: '/', versions: false },
-  { name: 'login-3', title: '/login, 3 providers', as: 'anon', path: '/login', baseline: 'login' },
-  { name: 'login-0', title: '/login, no providers', as: 'anon', path: '/login', providers: 0 },
-  { name: 'config-modal', title: 'Config dialog', as: '4', path: '/', act: open('Manage configs'), baseline: 'config-modal' },
+  { name: 'app', title: '/ logged in', as: 'dave', path: '/', baseline: 'app' },
+  { name: 'login', title: '/login, GitHub configured', as: 'anon', path: '/login', baseline: 'login' },
+  { name: 'config-modal', title: 'Config dialog', as: 'dave', path: '/', act: open('Manage configs'), baseline: 'config-modal' },
   {
     name: 'version-menu',
     title: 'Version menu',
-    as: '4',
+    as: 'dave',
     path: '/',
     act: async page => {
       await open('Manage configs')(page)
@@ -50,7 +46,7 @@ const SCENES: Scene[] = [
       await page.waitForTimeout(150)
     },
   },
-  { name: 'settings-modal', title: 'Settings dialog', as: '4', path: '/', act: open('Settings'), baseline: 'settings-modal' },
+  { name: 'settings-modal', title: 'Settings dialog', as: 'dave', path: '/', act: open('Settings'), baseline: 'settings-modal' },
   {
     name: 'upgrade-modal',
     title: 'Upgrade dialog (connection limit)',
@@ -63,36 +59,50 @@ const SCENES: Scene[] = [
       await page.waitForTimeout(250)
     },
   },
-  { name: 'admin-users', title: 'Admin: users', as: '1', path: '/admin/users' },
-  { name: 'admin-user', title: 'Admin: user detail', as: '1', path: '/admin/users/4' },
-  { name: 'admin-roles', title: 'Admin: roles', as: '1', path: '/admin/roles' },
-  { name: 'admin-duplicates', title: 'Admin: duplicates', as: '1', path: '/admin/duplicates' },
-  { name: 'admin-gateways', title: 'Admin: gateways', as: '1', path: '/admin/gateways' },
-  { name: 'admin-versions', title: 'Admin: versions', as: '1', path: '/admin/versions' },
-  { name: 'admin-audit', title: 'Admin: audit', as: '1', path: '/admin/audit' },
-  { name: 'admin-refused', title: 'Admin, non-staff user (refused)', as: '4', path: '/admin' },
+  { name: 'admin-users', title: 'Admin: users', as: 'alice-gh', path: '/admin/users' },
+  // dave signs up second, after the seeded alice
+  { name: 'admin-user', title: 'Admin: user detail', as: 'alice-gh', path: '/admin/users/2' },
+  { name: 'admin-roles', title: 'Admin: roles', as: 'alice-gh', path: '/admin/roles' },
+  { name: 'admin-duplicates', title: 'Admin: duplicates', as: 'alice-gh', path: '/admin/duplicates' },
+  { name: 'admin-gateways', title: 'Admin: gateways', as: 'alice-gh', path: '/admin/gateways' },
+  { name: 'admin-versions', title: 'Admin: versions', as: 'alice-gh', path: '/admin/versions' },
+  { name: 'admin-audit', title: 'Admin: audit', as: 'alice-gh', path: '/admin/audit' },
+  { name: 'admin-refused', title: 'Admin, non-staff user (refused)', as: 'dave', path: '/admin' },
 ]
 
 interface Tokens { ground: string, ink: string, font: string, mono: string }
 
+/// One signed-in session per persona, reused by every scene and width.
+async function sessions (browser: Browser, base: string): Promise<Map<string, BrowserContext>> {
+  const out = new Map<string, BrowserContext>([['anon', await browser.newContext()]])
+  for (const persona of ['dave', 'alice-gh']) {
+    const context = await browser.newContext()
+    await login(await context.newPage(), base, persona)
+    out.set(persona, context)
+  }
+  return out
+}
+
 async function main (): Promise<void> {
   mkdirSync(SHOTS, { recursive: true })
+  const server = await startServer()
+  const BASE = server.base
   const browser = await chromium.launch()
   const problems: string[] = []
   let tokens: Tokens | null = null
+  const contexts = await sessions(browser, BASE)
 
   for (const scene of SCENES) {
     for (const [label, width, height] of WIDTHS) {
-      const page = await browser.newPage({ viewport: { width, height } })
+      const state = await contexts.get(scene.as)?.storageState()
+      const page = await (await browser.newContext({ viewport: { width, height }, ...(state ? { storageState: state } : {}) })).newPage()
       const errors: string[] = []
       page.on('console', m => {
-        // The fake has no Tabby dist, so the terminal's own loads 404 by design
-        if (m.type() !== 'error' || /app-dist|404|Tabby failed to start/.test(m.text())) return
+        if (m.type() !== 'error') return
         if (scene.name === 'admin-refused' && m.text().includes('403')) return
         errors.push(m.text())
       })
-      await page.goto(`${BASE}/_dev/scenario?versions=${scene.versions === false ? 0 : 1}&providers=${scene.providers ?? 3}`)
-      await page.goto(`${BASE}/_dev/as/${scene.as}?next=${encodeURIComponent(scene.path)}`)
+      await page.goto(`${BASE}${scene.path}`)
       await page.waitForLoadState('networkidle')
       // Hydration finished once the bridge has the page's callbacks
       await page.waitForFunction(() => document.fonts.status === 'loaded')
@@ -111,14 +121,15 @@ async function main (): Promise<void> {
       }
       await page.screenshot({
         path: join(SHOTS, `${scene.name}-${label}.png`),
-        // The sync token is a secret even in the fake: keep it out of committed images
+        // Sync tokens stay out of committed images
         mask: [page.locator('#dlg-sync-token'), page.locator('.adm-token')],
       })
       if (errors.length) problems.push(`${scene.name} @${label}: ${errors.join(' | ')}`)
-      await page.close()
+      await page.context().close()
     }
   }
   await browser.close()
+  server.stop()
   writeFileSync(join(OUT, 'index.html'), review(tokens, problems))
   console.log(`wrote ${SCENES.length * WIDTHS.length} shots and ${join(OUT, 'index.html')}`)
   if (problems.length) {
@@ -154,10 +165,10 @@ figcaption, .none { color: #999; font-size: 12px; } .note { color: #f0ad4e; max-
 table { border-collapse: collapse; } td { padding: .2rem .8rem; border-bottom: 1px solid #444; } code { color: #f0ad4e; }
 ul.diff li { margin: .25rem 0; max-width: 70rem; }
 </style></head><body>
-<h1>Look and feel: Leptos (fake backend) vs Angular baselines</h1>
-<p>Regenerate with <code>bun run test:look</code> in <code>bridge/</code> against <code>cargo leptos watch</code>. No pixel threshold (plan §4.1): the maintainer signs off. Sync tokens are masked.</p>
+<h1>Look and feel: Leptos (real server) vs Angular baselines</h1>
+<p>Regenerate with <code>bun run test:look</code> in <code>bridge/</code> after <code>cargo leptos build</code>: it starts the real server on SQLite with a real Tabby install and GitHub mocked. No pixel threshold (plan §4.1): the maintainer signs off. Sync tokens are masked.</p>
 <h2>Token check</h2><table><tr><th>token</th><th>computed</th><th>expected</th></tr>${t}</table>
-${problems.length ? `<h2>Console errors</h2><pre>${esc(problems.join('\n'))}</pre>` : '<p>No console errors (hydration warnings included) apart from the missing Tabby dist.</p>'}
+${problems.length ? `<h2>Console errors</h2><pre>${esc(problems.join('\n'))}</pre>` : '<p>No console errors, hydration warnings included.</p>'}
 <h2>Obvious differences</h2><ul class="diff">${DIFFS.map(d => `<li>${esc(d)}</li>`).join('')}</ul>
 ${rows}
 </body></html>
@@ -172,15 +183,14 @@ const TOKEN_EXPECT: Record<keyof Tokens, string> = {
 }
 
 const NOTES: Record<string, string> = {
-  'app-anonymous': 'The terminal area is empty: the fake backend has no Tabby distribution, so only the loader runs.',
-  app: 'Same as above; the baseline shows Tabby itself running in the iframe.',
   'upgrade-modal': 'New content (F13): the limit and the roles that would raise it, instead of the hard-coded $3/month pitch.',
   'admin-refused': 'Served with HTTP 403.',
 }
 
 const DIFFS = [
   'Baselines are 1280×800 and 390×844; Leptos shots are 1440×900, 900×700 and 390×844, so compare layout, not pixels.',
-  'The terminal iframe is blank in every Leptos shot (no Tabby dist in the fake); in the baselines Tabby is running.',
+  'Tabby runs in the iframe in both; the Leptos shots run a newer Tabby build than the baselines.',
+  'Not captured on the real server: "no versions" and "no providers", which need a differently configured server.',
   'Rail: same 64 px width, logo and icon sizes; icons are Font Awesome 6 shapes (slightly different gear and sign-in/out glyphs than FA 5). Staff users get an extra shield button above the config button.',
   'Settings: the sync token gains a Regenerate button beside Copy (B5); the token field is masked in both captures.',
   'Dialogs are native <dialog> with a fade/slide-in; the backdrop is a flat 50% black like Bootstrap\'s.',

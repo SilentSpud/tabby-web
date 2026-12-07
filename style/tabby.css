@@ -80,6 +80,8 @@ small { font-size: var(--size-sm); }
 .grow { flex: 1 1 auto; min-width: 0; }
 .row { display: flex; align-items: center; gap: .5rem; }
 .row-wrap { display: flex; flex-wrap: wrap; gap: .5rem; }
+.login-list { list-style: none; margin: 0 0 .75rem; padding: 0; }
+.login-list li { display: flex; align-items: center; gap: .75rem; padding: .4rem 0; border-bottom: 1px solid rgba(255,255,255,.06); }
 .w-100 { width: 100%; }
 .d-block { display: block; }
 .mt-2 { margin-top: .5rem; } .mt-3 { margin-top: 1rem; } .mt-4 { margin-top: 1.5rem; }

@@ -1,9 +1,12 @@
 //! Users: lookup by sync token, profile updates (plan §3.5, B5, B6).
 use std::collections::BTreeMap;
 
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, TransactionTrait,
+};
 
-use crate::entities::{config, user};
+use crate::entities::{config, social_auth, user};
 use crate::{CoreError, CoreResult, util};
 
 pub const GATEWAY_MAX: usize = 255;
@@ -72,4 +75,46 @@ pub async fn update_profile(
     }
     model.modified_at = Set(util::now());
     Ok(model.update(db).await?)
+}
+
+/// One of the caller's own logins, for Settings (B15). `extra_data` stays here: it holds provider tokens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnLink {
+    pub id: i32,
+    pub provider: String,
+    /// GitHub's login when the provider stored one, else the provider's uid.
+    pub label: String,
+}
+
+pub async fn own_links(db: &impl ConnectionTrait, user_id: i64) -> CoreResult<Vec<OwnLink>> {
+    let rows = social_auth::Entity::find()
+        .filter(social_auth::Column::UserId.eq(user_id))
+        .order_by_asc(social_auth::Column::Created)
+        .order_by_asc(social_auth::Column::Id)
+        .all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let login = r.extra().get("login").and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(str::to_owned);
+            OwnLink { id: r.id, label: login.unwrap_or_else(|| r.uid.clone()), provider: r.provider }
+        })
+        .collect())
+}
+
+/// Removes one of the caller's own logins. Refuses the last: without one the account can't be reached.
+pub async fn unlink_own(db: &DatabaseConnection, user_id: i64, social_id: i32) -> CoreResult<()> {
+    let txn = db.begin().await?;
+    social_auth::Entity::find_by_id(social_id)
+        .filter(social_auth::Column::UserId.eq(user_id))
+        .one(&txn)
+        .await?
+        .ok_or(CoreError::NotFound)?;
+    let count = social_auth::Entity::find().filter(social_auth::Column::UserId.eq(user_id)).count(&txn).await?;
+    if count <= 1 {
+        return Err(CoreError::field("social", "This is your last way to log in."));
+    }
+    social_auth::Entity::delete_by_id(social_id).exec(&txn).await?;
+    txn.commit().await?;
+    Ok(())
 }

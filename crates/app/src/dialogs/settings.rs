@@ -1,4 +1,4 @@
-//! Settings: GitHub link, sync token, custom gateway, connections, about (Angular's `SettingsModalComponent`).
+//! Settings: logins (B15), sync token, custom gateway, connections, about (Angular's `SettingsModalComponent`).
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -35,6 +35,7 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
             .unwrap_or_default(),
     );
     let sync_token = RwSignal::new(user.config_sync_token.clone());
+    let has_github = move || ctx.links.with(|l| l.iter().any(|l| l.provider == "github"));
     let error = RwSignal::new(None::<String>);
     let confirm_regen = RwSignal::new(false);
 
@@ -92,25 +93,17 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
         <div class="dlg-body">
             <ErrorLine message=error />
             <section class="mb-3">
-                <h5>"GitHub account"</h5>
-                {match user.github_username.clone() {
-                    Some(name) => view! {
-                        <div class="alert alert-success">
-                            <Fa i=Icon::Check />
-                            <div>
-                                <div>"Connected as " <strong>{name}</strong></div>
-                                {user.is_sponsor.then(|| view! { <div>"Thank you for supporting Tabby on GitHub!"</div> })}
-                            </div>
-                        </div>
-                    }.into_any(),
-                    None if ctx.github_login => view! {
-                        <a class="btn btn-info" href="/api/1/auth/social/login/github" rel="external">
-                            <Fa i=Icon::Github />
-                            <span>"Connect a GitHub account"</span>
-                        </a>
-                    }.into_any(),
-                    None => view! { <p class="text-muted">"GitHub login isn't set up on this server."</p> }.into_any(),
-                }}
+                <h5>"Logins"</h5>
+                <LoginList error />
+                {user.is_sponsor.then(|| view! {
+                    <div class="alert alert-success"><Fa i=Icon::Check /><div>"Thank you for supporting Tabby on GitHub!"</div></div>
+                })}
+                <Show when=move || ctx.github_login && !has_github()>
+                    <a class="btn btn-info" href="/api/1/auth/social/login/github" rel="external">
+                        <Fa i=Icon::Github />
+                        <span>"Connect a GitHub account"</span>
+                    </a>
+                </Show>
             </section>
             <section class="mb-3 mt-4">
                 <h5>"Config sync"</h5>
@@ -189,5 +182,45 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
             <button class="btn btn-primary" on:click=apply>"Apply"</button>
             <button class="btn btn-secondary" on:click=move |_| open.set(false)>"Cancel"</button>
         </footer>
+    }
+}
+
+/// Every login with a Disconnect button; the last one has none, since the server refuses it anyway.
+#[component]
+fn LoginList(error: RwSignal<Option<String>>) -> impl IntoView {
+    let ctx = expect_context::<AppCtx>();
+    let only_one = move || ctx.links.with(|l| l.len() <= 1);
+    let disconnect = move |id: i64| {
+        spawn_local(async move {
+            match api::disconnect_social(id).await {
+                Ok(links) => {
+                    // `github_username` follows the oldest GitHub link, as the server picks it
+                    let github = links.iter().find(|l| l.provider == "github").map(|l| l.label.clone());
+                    ctx.user.update(|u| {
+                        if let Some(u) = u {
+                            u.github_username = github;
+                        }
+                    });
+                    ctx.links.set(links);
+                }
+                Err(e) => error.set(Some(api::error_text(&e))),
+            }
+        });
+    };
+    view! {
+        <ul class="login-list">
+            <For each=move || ctx.links.get() key=|l| l.id let:link>
+                <li>
+                    <Fa i=Icon::for_provider(link.provider.split('-').next().unwrap_or_default()) />
+                    <span class="grow">
+                        <span class="text-muted">{link.provider.clone()} " "</span>
+                        <strong>{link.label.clone()}</strong>
+                    </span>
+                    <Show when=move || !only_one()>
+                        <button class="btn btn-secondary btn-sm" on:click=move |_| disconnect(link.id)>"Disconnect"</button>
+                    </Show>
+                </li>
+            </For>
+        </ul>
     }
 }

@@ -8,12 +8,6 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# Serves the UI over the in-memory fake backend; the real server mounts `tabby_app::server::router` instead
-[[bin]]
-name = "tabby-app-dev"
-path = "src/main.rs"
-required-features = ["ssr"]
-
 [dependencies]
 leptos.workspace = true
 leptos_meta.workspace = true
@@ -24,14 +18,14 @@ serde_json.workspace = true
 
 # ssr
 axum = { workspace = true, optional = true }
-chrono = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 leptos_axum = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+tabby-core = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }
 tower-http = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
-tracing-subscriber = { workspace = true, optional = true }
 
 # hydrate
 console_error_panic_hook = { workspace = true, optional = true }
@@ -72,12 +66,15 @@ ssr = [
     "leptos_meta/ssr",
     "leptos_router/ssr",
     "dep:axum",
-    "dep:chrono",
     "dep:http",
     "dep:leptos_axum",
+    "dep:sea-orm",
+    "dep:tabby-core",
     "dep:tokio",
     "dep:tower",
     "dep:tower-http",
     "dep:tracing",
-    "dep:tracing-subscriber",
 ]
+
+[dev-dependencies]
+anyhow.workspace = true

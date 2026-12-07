@@ -75,6 +75,11 @@ impl Catalog {
             .await
             .map_err(|e| CoreError::Other(anyhow!("listing versions: {e}")))
     }
+
+    /// After an install or removal, so the next listing sees it at once.
+    pub async fn invalidate(&self) {
+        self.cache.invalidate(&()).await;
+    }
 }
 
 /// Downloads every package of `version` from the npm registry and swaps it into storage.

@@ -9,6 +9,7 @@ pub mod router;
 pub mod security;
 pub mod session;
 pub mod state;
+pub mod ui;
 pub mod web;
 
 pub use router::build as build_router;

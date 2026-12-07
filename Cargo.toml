@@ -10,6 +10,7 @@ publish = false
 
 # Cargo.lock holds the exact versions; upgrades are their own deps/ change (plan §2.1)
 [workspace.dependencies]
+tabby-app = { path = "crates/app" }
 tabby-core = { path = "crates/core" }
 tabby-migration = { path = "crates/migration" }
 
@@ -72,6 +73,10 @@ web-sys = "0.3.82"
 [profile.release]
 lto = "thin"
 
+# Leptos' SSR monomorphizes into this crate; full debug info took its rlib past the 4 GiB archive limit
+[profile.dev.package.tabby-app]
+debug = "line-tables-only"
+
 # The client bundle (cargo-leptos `lib-profile-release`)
 [profile.wasm-release]
 inherits = "release"
@@ -82,9 +87,10 @@ panic = "abort"
 
 [[workspace.metadata.leptos]]
 name = "tabby-web"
-bin-package = "tabby-app"
-bin-target = "tabby-app-dev"
-bin-exe-name = "tabby-app-dev"
+# The server binary; run it with `cargo leptos watch -- serve`
+bin-package = "tabby-server"
+bin-target = "tabby"
+bin-exe-name = "tabby"
 lib-package = "tabby-app"
 output-name = "tabby-web"
 site-root = "target/site"
@@ -95,7 +101,7 @@ site-addr = "127.0.0.1:3000"
 reload-port = 3001
 browserquery = "defaults"
 env = "DEV"
-bin-features = ["ssr"]
+bin-features = []
 bin-default-features = false
 lib-features = ["hydrate"]
 lib-default-features = false

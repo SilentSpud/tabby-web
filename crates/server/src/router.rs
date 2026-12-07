@@ -5,14 +5,15 @@ use http::Uri;
 use tower_http::trace::TraceLayer;
 
 use crate::AppState;
-use crate::{api, auth, security, session, web};
+use crate::{api, auth, security, session, ui, web};
 
 /// Layers run outside in: headers, CORS, session, auth, then the handler.
 pub fn build(state: AppState) -> Router {
     Router::new()
-        .merge(web::routes(&state))
+        .merge(web::routes())
         .merge(api::routes())
-        .fallback(|| async { web::not_found() })
+        // The Leptos UI, which answers unknown paths with `web::not_found` itself
+        .fallback_service(ui::routes(&state))
         .layer(from_fn_with_state(state.clone(), auth::layer))
         .layer(from_fn_with_state(state.clone(), session::layer))
         .layer(from_fn_with_state(state.clone(), security::cors))

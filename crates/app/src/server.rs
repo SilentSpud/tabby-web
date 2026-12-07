@@ -23,12 +23,17 @@ pub struct UiOptions {
     pub backend: Arc<Backend>,
     /// Extra origins allowed to call server functions, e.g. `BACKEND_URL` behind a proxy (`scheme://host[:port]`).
     pub trusted_origins: Vec<String>,
+    /// For every path the UI doesn't own.
+    pub not_found: fn() -> Response,
 }
 
 /// `/`, `/app`, `/login`, `/admin/*` (SSR), `POST /_sf/*` (behind the origin check), and the site's `/pkg`, `/bridge`, `/fonts`,
 /// `/logo.svg`, `/favicon.png`. The caller must put a [`Viewer`] in each request's extensions, from the
 /// session only, before these routes run.
-pub fn router<S: Clone + Send + Sync + 'static>(opts: UiOptions) -> Router<S> {
+///
+/// Not generic over the caller's state on purpose: Leptos' SSR code is then compiled here once, instead of into
+/// the server crate, whose debug rlib otherwise passes the 4 GiB archive limit. Mount it as a fallback service.
+pub fn router(opts: UiOptions) -> Router {
     let site = PathBuf::from(opts.leptos.site_root.as_ref());
     let pkg = site.join(opts.leptos.site_pkg_dir.as_ref());
     let trusted = Arc::new(opts.trusted_origins);
@@ -48,6 +53,7 @@ pub fn router<S: Clone + Send + Sync + 'static>(opts: UiOptions) -> Router<S> {
         .nest_service("/fonts", ServeDir::new(site.join("fonts")))
         .route_service("/logo.svg", ServeFile::new(site.join("logo.svg")))
         .route_service("/favicon.png", ServeFile::new(site.join("favicon.png")))
+        .fallback(move || async move { (opts.not_found)() })
         .layer(from_fn_with_state(trusted, guard_server_fns))
         .with_state(state)
 }

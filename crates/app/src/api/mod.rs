@@ -108,6 +108,13 @@ pub async fn regenerate_token() -> Result<String, ServerFnError> {
     b.regenerate_token(&v).await.map_err(ctx::err)
 }
 
+/// Removes one of the viewer's own logins and returns those left; the last one is refused (B15).
+#[server(prefix = "/_sf", endpoint = "disconnect_social")]
+pub async fn disconnect_social(id: i64) -> Result<Vec<OwnLink>, ServerFnError> {
+    let (b, v) = ctx::get()?;
+    b.disconnect_social(&v, id).await.map_err(ctx::err)
+}
+
 pub mod admin {
     //! `/_sf/admin/*`: staff only, checked in every backend call.
     use leptos::prelude::*;
