@@ -1,0 +1,193 @@
+//! Settings: GitHub link, sync token, custom gateway, connections, about (Angular's `SettingsModalComponent`).
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use super::connections::ConnectionList;
+use crate::api;
+use crate::browser;
+use crate::logic;
+use crate::state::AppCtx;
+use crate::ui::{Dialog, DialogHeader, ErrorLine, Fa, Icon};
+
+#[component]
+pub fn SettingsDialog(open: RwSignal<bool>) -> impl IntoView {
+    view! {
+        <Dialog open class="dlg-settings">
+            <SettingsBody open />
+        </Dialog>
+    }
+}
+
+/// Built on each opening, so the fields start from the saved user and Cancel just drops them.
+#[component]
+fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
+    let ctx = expect_context::<AppCtx>();
+    let user = ctx.user.get_untracked().unwrap_or_default();
+    let gateway_on = RwSignal::new(
+        user.custom_connection_gateway
+            .as_deref()
+            .is_some_and(|g| !g.is_empty()),
+    );
+    let address = RwSignal::new(user.custom_connection_gateway.clone().unwrap_or_default());
+    let token = RwSignal::new(
+        user.custom_connection_gateway_token
+            .clone()
+            .unwrap_or_default(),
+    );
+    let sync_token = RwSignal::new(user.config_sync_token.clone());
+    let error = RwSignal::new(None::<String>);
+    let confirm_regen = RwSignal::new(false);
+
+    let regenerate = move |_| {
+        spawn_local(async move {
+            match api::regenerate_token().await {
+                Ok(t) => {
+                    sync_token.set(t.clone());
+                    ctx.user.update(|u| {
+                        if let Some(u) = u {
+                            u.config_sync_token = t;
+                        }
+                    });
+                    confirm_regen.set(false);
+                }
+                Err(e) => error.set(Some(api::error_text(&e))),
+            }
+        });
+    };
+    let apply = move |_| {
+        let update = logic::gateway_update(
+            gateway_on.get_untracked(),
+            &address.get_untracked(),
+            &token.get_untracked(),
+        );
+        spawn_local(async move {
+            match api::update_user(update).await {
+                Ok(saved) => {
+                    let gateway_changed = ctx.user.with_untracked(|u| {
+                        u.as_ref().is_none_or(|u| {
+                            (
+                                &u.custom_connection_gateway,
+                                &u.custom_connection_gateway_token,
+                            ) != (
+                                &saved.custom_connection_gateway,
+                                &saved.custom_connection_gateway_token,
+                            )
+                        })
+                    });
+                    ctx.user.set(Some(saved));
+                    if gateway_changed {
+                        ctx.reload.update(|n| *n += 1);
+                    }
+                    open.set(false);
+                }
+                Err(e) => error.set(Some(api::error_text(&e))),
+            }
+        });
+    };
+
+    view! {
+        <DialogHeader>
+            <h3>"Settings"</h3>
+        </DialogHeader>
+        <div class="dlg-body">
+            <ErrorLine message=error />
+            <section class="mb-3">
+                <h5>"GitHub account"</h5>
+                {match user.github_username.clone() {
+                    Some(name) => view! {
+                        <div class="alert alert-success">
+                            <Fa i=Icon::Check />
+                            <div>
+                                <div>"Connected as " <strong>{name}</strong></div>
+                                {user.is_sponsor.then(|| view! { <div>"Thank you for supporting Tabby on GitHub!"</div> })}
+                            </div>
+                        </div>
+                    }.into_any(),
+                    None if ctx.github_login => view! {
+                        <a class="btn btn-info" href="/api/1/auth/social/login/github" rel="external">
+                            <Fa i=Icon::Github />
+                            <span>"Connect a GitHub account"</span>
+                        </a>
+                    }.into_any(),
+                    None => view! { <p class="text-muted">"GitHub login isn't set up on this server."</p> }.into_any(),
+                }}
+            </section>
+            <section class="mb-3 mt-4">
+                <h5>"Config sync"</h5>
+                <div class="row">
+                    <div class="field grow">
+                        <input class="input mono" id="dlg-sync-token" type="text" readonly prop:value=move || sync_token.get() />
+                        <label for="dlg-sync-token">"Sync token for the Tabby app"</label>
+                    </div>
+                    <button class="btn btn-dark" title="Copy" on:click=move |_| browser::copy_to_clipboard(sync_token.get_untracked())>
+                        <Fa i=Icon::Copy />
+                    </button>
+                    <button class="btn btn-dark" title="Regenerate" on:click=move |_| confirm_regen.set(true)>
+                        <Fa i=Icon::Rotate />
+                    </button>
+                </div>
+                <Show when=move || confirm_regen.get()>
+                    <div class="alert alert-warning dlg-confirm">
+                        <div class="grow">"The Tabby app will stop syncing until you paste the new token into it."</div>
+                        <button class="btn btn-warning btn-sm" on:click=regenerate>"Regenerate"</button>
+                        <button class="btn btn-secondary btn-sm" on:click=move |_| confirm_regen.set(false)>"Cancel"</button>
+                    </div>
+                </Show>
+            </section>
+            <section class="mb-3 mt-4">
+                <h5>"Connection gateway"</h5>
+                <label class="switch">
+                    <input type="checkbox" bind:checked=gateway_on />
+                    <span>"Use a custom connection gateway"</span>
+                </label>
+                <small class="text-muted d-block">
+                    "This allows you to securely route connections through your own hosted gateway. See "
+                    <a href="https://github.com/Eugeny/tabby-connection-gateway#readme" target="_blank" rel="noopener">
+                        "tabby-connection-gateway"
+                    </a>
+                    " for setup instructions."
+                </small>
+            </section>
+            // Hidden decoys so password managers don't fill the gateway token with a login
+            <form autocomplete="off" on:submit=|ev| ev.prevent_default()>
+                <input class="d-none" type="text" name="fakeusername" tabindex="-1" />
+                <input class="d-none" type="password" name="fakepassword" tabindex="-1" />
+                <Show when=move || gateway_on.get()>
+                    <div class="field mb-3">
+                        <input class="input" id="dlg-gw-addr" type="text" name="custom_connection_gateway" placeholder="wss://1.2.3.4" autocomplete="off" bind:value=address />
+                        <label for="dlg-gw-addr">"Gateway address"</label>
+                    </div>
+                    <div class="field mb-3">
+                        <input class="input" id="dlg-gw-token" type="password" name="custom_connection_gateway_token" placeholder="123" autocomplete="new-password" bind:value=token />
+                        <label for="dlg-gw-token">"Gateway authentication token"</label>
+                    </div>
+                </Show>
+            </form>
+            <Show when=move || ctx.sockets.with(|s| !s.is_empty())>
+                <section class="mb-3 mt-4">
+                    <h5>"Active connections"</h5>
+                    <ConnectionList />
+                </section>
+            </Show>
+            <section class="mb-3 mt-4">
+                <h5>"About"</h5>
+                <div class="row-wrap">
+                    <a class="btn btn-secondary" href="https://github.com/eugeny/tabby-web" target="_blank" rel="noopener">
+                        <Fa i=Icon::Github />
+                        <span>"eugeny/tabby-web"</span>
+                    </a>
+                    <a class="btn btn-secondary" href="https://github.com/eugeny/tabby" target="_blank" rel="noopener">
+                        <Fa i=Icon::Github />
+                        <span>"eugeny/tabby"</span>
+                    </a>
+                </div>
+            </section>
+        </div>
+        <footer class="dlg-footer">
+            <div class="text-muted">"Account ID: " {user.id}</div>
+            <div class="grow"></div>
+            <button class="btn btn-primary" on:click=apply>"Apply"</button>
+            <button class="btn btn-secondary" on:click=move |_| open.set(false)>"Cancel"</button>
+        </footer>
+    }
+}

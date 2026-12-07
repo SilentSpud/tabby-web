@@ -6,7 +6,7 @@ The TypeScript that sits between the Tabby Web page and the Tabby app running in
 
 ```sh
 bun install --frozen-lockfile
-bun run build       # dist/{bridge,terminal,demo}.js (+ .map) and dist/types/*.d.ts
+bun run build       # ../public/bridge/{bridge,terminal,demo}.js (+ .map) and dist/types/*.d.ts
 bun run watch       # rebuild on change, unminified
 bun test            # unit tests against a fake WebSocket, fetch, timers and iframe
 bun run typecheck   # tsc --noEmit
@@ -166,10 +166,10 @@ The unit tests use fakes. Not exercised against a real Tabby distribution, gatew
 
 ## What the rest of the build needs
 
-- `terminal.html` and `demo.html` (to move to `public/`) must load `/bridge/terminal.js` and `/bridge/demo.js`
-  with `<script type="module">`. The loader no longer imports `terminal-styles.scss`; its spinner and progress-bar
-  styles need to move into `terminal.html` or `style/`.
-- The server serves `bridge/dist/*` at `/bridge/*`.
+- `public/terminal.html` and `public/demo.html` load `/bridge/terminal.js` and `/bridge/demo.js` as module
+  scripts; the spinner styles live in `terminal.html`.
+- The build writes into `public/bridge/` (plan §5), which cargo-leptos copies to `target/site/bridge/`; the server
+  serves that at `/bridge/*`.
 - Dockerfile: an `oven/bun` stage running `bun install --frozen-lockfile && bun run build` in `bridge/`, copied
   into the runtime image.
 - CI: `bun install --frozen-lockfile`, `bun run typecheck`, `bun test`, `bun run build`. ESLint 9 is not set up yet.

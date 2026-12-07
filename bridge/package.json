@@ -4,13 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build src/bridge.ts src/terminal.ts src/demo.ts --outdir dist --format esm --target browser --minify --sourcemap=linked && tsc -p tsconfig.build.json",
-    "watch": "bun build src/bridge.ts src/terminal.ts src/demo.ts --outdir dist --format esm --target browser --sourcemap=linked --watch",
+    "build": "bun build src/bridge.ts src/terminal.ts src/demo.ts --outdir ../public/bridge --format esm --target browser --minify --sourcemap=linked && tsc -p tsconfig.build.json",
+    "watch": "bun build src/bridge.ts src/terminal.ts src/demo.ts --outdir ../public/bridge --format esm --target browser --sourcemap=linked --watch",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "test:look": "bun look/capture.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
+    "playwright": "1.65.2",
     "typescript": "7.0.2"
   }
 }
