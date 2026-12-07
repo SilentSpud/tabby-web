@@ -194,14 +194,18 @@ async fn delete_removes_what_the_user_owns() {
     add_config(&db, other.id, "Default").await;
     set_user(&db, &u, |am| am.active_config_id = Set(Some(c.id))).await;
     add_social(&db, u.id, "github", "1").await;
+    let power = role(&db, "Power", None).await;
+    grant_role(&db, &Actor::cli(), u.id, power.id).await.unwrap();
+    grant_role(&db, &Actor::cli(), other.id, power.id).await.unwrap();
 
     delete_user(&db, &Actor::cli(), u.id).await.unwrap();
     assert!(user::Entity::find_by_id(u.id).one(&db).await.unwrap().is_none());
     assert_eq!(config::Entity::find().count(&db).await.unwrap(), 1);
     assert_eq!(social_auth::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(crate::roles::grant::Entity::find().count(&db).await.unwrap(), 1, "erin keeps hers");
     let rows = audit_rows(&db).await;
-    assert_eq!(rows[0].action, "user.delete");
-    assert!(rows[0].detail.contains("\"dave\""));
+    let row = rows.iter().find(|r| r.action == "user.delete").unwrap();
+    assert!(row.detail.contains("\"dave\"") && row.detail.contains("\"role_grants\":1"));
     assert!(matches!(delete_user(&db, &Actor::cli(), u.id).await, Err(CoreError::NotFound)));
 }
 
@@ -443,4 +447,113 @@ async fn audit_filters() {
     );
     let future = util::now() + chrono::Duration::hours(1);
     assert_eq!(by(AuditFilter { since: Some(future), ..Default::default() }).await, 0);
+}
+
+async fn role(db: &DatabaseConnection, name: &str, max: Option<u32>) -> crate::roles::role::Model {
+    add_role(db, &Actor::cli(), crate::roles::RoleFields { name: name.into(), max_connections: max, ..Default::default() })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn role_changes_are_audited() {
+    use crate::roles::{Reason, RoleFields, RuleKind};
+    let db = setup().await;
+    let cli = Actor::cli();
+    let everyone = role(&db, "Everyone", Some(3)).await;
+    assert!(everyone.is_default, "the first role is the default");
+    let power = role(&db, "Power", Some(20)).await;
+    let fields = RoleFields { name: "Power users".into(), max_connections: Some(30), ..Default::default() };
+    edit_role(&db, &cli, power.id, fields.clone()).await.unwrap();
+    edit_role(&db, &cli, power.id, fields).await.unwrap();
+    let rule = add_role_rule(&db, &cli, power.id, RuleKind::Staff).await.unwrap();
+    let bob = add_user(&db, "bob", "").await;
+    assert!(grant_role(&db, &cli, bob.id, power.id).await.unwrap());
+    assert!(!grant_role(&db, &cli, bob.id, power.id).await.unwrap());
+
+    let roles = user_roles(&db, bob.id).await.unwrap();
+    assert_eq!(roles.resolution.connection_limit, Some(30));
+    assert_eq!(roles.resolution.roles[1].reasons, [Reason::Grant { granted_by: "cli".into() }]);
+    let detail = get_user(&db, bob.id).await.unwrap();
+    assert_eq!(detail.roles.iter().map(|r| r.role.name.as_str()).collect::<Vec<_>>(), ["Everyone", "Power users"]);
+    assert_eq!(detail.connection_limit, Some(30));
+
+    assert!(revoke_role(&db, &cli, bob.id, power.id).await.unwrap());
+    assert!(!revoke_role(&db, &cli, bob.id, power.id).await.unwrap());
+    remove_role_rule(&db, &cli, rule.id).await.unwrap();
+    remove_role(&db, &cli, power.id).await.unwrap();
+    assert!(matches!(remove_role(&db, &cli, everyone.id).await, Err(CoreError::Invalid(_))));
+
+    let actions: Vec<String> = audit_rows(&db).await.into_iter().map(|r| r.action).collect();
+    assert_eq!(
+        actions,
+        ["role.add", "role.add", "role.edit", "role.rule_add", "role.grant", "role.revoke", "role.rule_remove", "role.remove"]
+    );
+    let edit = audit_rows(&db).await.into_iter().find(|r| r.action == "role.edit").unwrap();
+    let detail: serde_json::Value = serde_json::from_str(&edit.detail).unwrap();
+    assert_eq!(detail["max_connections"], serde_json::json!({"old": 20, "new": 30}));
+    assert!(audit_rows(&db).await.iter().all(|r| r.actor_kind == "cli"));
+}
+
+#[tokio::test]
+async fn staff_grant_but_only_superusers_define_roles() {
+    use crate::roles::RoleFields;
+    let db = setup().await;
+    let admin = add_user(&db, "admin", "").await;
+    let staff = staff_actor(&admin);
+    let fields = RoleFields { name: "Mine".into(), ..Default::default() };
+    assert!(matches!(add_role(&db, &staff, fields).await, Err(CoreError::Forbidden)));
+    let power = role(&db, "Power", None).await;
+    assert!(matches!(edit_role(&db, &staff, power.id, RoleFields::default()).await, Err(CoreError::Forbidden)));
+    assert!(matches!(remove_role(&db, &staff, power.id).await, Err(CoreError::Forbidden)));
+    let bob = add_user(&db, "bob", "").await;
+    assert!(grant_role(&db, &staff, bob.id, power.id).await.unwrap());
+    let grant = crate::roles::grant::Entity::find_by_id((bob.id, power.id)).one(&db).await.unwrap().unwrap();
+    assert_eq!(grant.granted_by, "admin");
+    let row = audit_rows(&db).await.pop().unwrap();
+    assert_eq!((row.action.as_str(), row.actor_id), ("role.grant", Some(admin.id)));
+}
+
+#[tokio::test]
+async fn merge_moves_role_grants() {
+    let db = setup().await;
+    let cli = Actor::cli();
+    let loser = add_user(&db, "old", "").await;
+    let survivor = add_user(&db, "new", "").await;
+    add_social(&db, loser.id, "github", "1").await;
+    role(&db, "Everyone", Some(3)).await;
+    let (ops, power) = (role(&db, "Ops", Some(10)).await, role(&db, "Power", None).await);
+    grant_role(&db, &cli, loser.id, ops.id).await.unwrap();
+    grant_role(&db, &cli, loser.id, power.id).await.unwrap();
+    grant_role(&db, &cli, survivor.id, ops.id).await.unwrap();
+
+    let dry = merge_users(&db, &cli, loser.id, survivor.id, true).await.unwrap();
+    assert_eq!(dry.role_grants_moved, ["Power"]);
+    assert_eq!(crate::roles::grant::Entity::find().count(&db).await.unwrap(), 3, "dry run changes nothing");
+
+    let report = merge_users(&db, &cli, loser.id, survivor.id, false).await.unwrap();
+    assert_eq!(report.role_grants_moved, ["Power"], "the survivor's own Ops grant stays, the loser's is dropped");
+    let mut grants: Vec<(i64, i64)> =
+        crate::roles::grant::Entity::find().all(&db).await.unwrap().iter().map(|g| (g.user_id, g.role_id)).collect();
+    grants.sort();
+    assert_eq!(grants, [(survivor.id, ops.id), (survivor.id, power.id)]);
+    assert_eq!(user_roles(&db, survivor.id).await.unwrap().resolution.connection_limit, None);
+    let row = audit_rows(&db).await.pop().unwrap();
+    assert_eq!(row.action, "user.merge");
+    assert!(row.detail.contains("\"role_grants_moved\":[\"Power\"]"));
+}
+
+#[tokio::test]
+async fn probing_a_dead_gateway_is_a_result_and_audited() {
+    let db = setup().await;
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let new = NewGateway { host: "127.0.0.1".into(), port: 1234, admin_port: i32::from(closed), secure: true, enabled: true };
+    let g = add_gateway(&db, &Actor::cli(), new).await.unwrap();
+    let tls = crate::config::GatewayTls::default();
+    let p = probe_gateway(&db, &Actor::cli(), &tls, g.id).await.unwrap();
+    assert!(!p.ok && p.error.is_some());
+    let row = audit_rows(&db).await.pop().unwrap();
+    assert_eq!((row.action.as_str(), row.target_id.as_deref()), ("gateway.probe", Some(&*g.id.to_string())));
+    assert!(row.detail.contains("\"ok\":false"));
+    assert!(matches!(probe_gateway(&db, &Actor::cli(), &tls, g.id + 1).await, Err(CoreError::NotFound)));
 }

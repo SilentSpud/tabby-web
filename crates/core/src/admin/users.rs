@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::{Page, PageRequest};
 use crate::audit::{self, Actor};
 use crate::entities::{config, social_auth, user};
-use crate::{CoreError, CoreResult, util};
+use crate::{CoreError, CoreResult, roles, util};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct UserSummary {
@@ -65,7 +65,10 @@ pub struct UserDetail {
     pub modified_at: DateTime<Utc>,
     pub social: Vec<SocialLink>,
     pub configs: Vec<ConfigInfo>,
-    // ROLES HOOK (area C): effective roles and the rule that granted each go here, from `core::roles`
+    /// Effective roles, default first, each with the rule or grant that gives it.
+    pub roles: Vec<roles::EffectiveRole>,
+    /// The most generous limit of `roles`; `None` is unlimited.
+    pub connection_limit: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -195,6 +198,7 @@ pub async fn get_user<C: ConnectionTrait>(db: &C, id: i64) -> CoreResult<UserDet
     let social = list_social(db, id).await?;
     let configs = list_configs(db, id).await?;
     let summary = summaries(db, vec![u.clone()]).await?.remove(0);
+    let resolution = roles::resolve(db, Some(&u)).await?;
     Ok(UserDetail {
         summary,
         active_version: u.active_version,
@@ -205,6 +209,8 @@ pub async fn get_user<C: ConnectionTrait>(db: &C, id: i64) -> CoreResult<UserDet
         modified_at: u.modified_at,
         social,
         configs,
+        roles: resolution.roles,
+        connection_limit: resolution.connection_limit,
     })
 }
 
@@ -341,7 +347,8 @@ pub async fn delete_user(db: &DatabaseConnection, actor: &Actor, id: i64) -> Cor
     if actor.id == Some(id) {
         return Err(CoreError::field("user", "You can't delete your own account."));
     }
-    // ROLES HOOK (area C): delete the user's rows in tabby_user_role here, before the user row
+    let grants =
+        roles::grant::Entity::delete_many().filter(roles::grant::Column::UserId.eq(id)).exec(&txn).await?.rows_affected;
     // Break the user -> active config -> user cycle first; MariaDB checks foreign keys per statement
     user::Entity::update_many()
         .col_expr(user::Column::ActiveConfigId, Expr::value(Option::<i64>::None))
@@ -358,7 +365,7 @@ pub async fn delete_user(db: &DatabaseConnection, actor: &Actor, id: i64) -> Cor
         "user.delete",
         "user",
         Some(id.to_string()),
-        json!({"username": u.username, "configs": configs, "social_links": social}),
+        json!({"username": u.username, "configs": configs, "social_links": social, "role_grants": grants}),
     )
     .await?;
     txn.commit().await?;

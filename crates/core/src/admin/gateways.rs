@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryOrder,
     TransactionTrait,
@@ -6,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::audit::{self, Actor};
+use crate::config::GatewayTls;
+use crate::gateways::GatewayClient;
 use crate::entities::gateway;
 use crate::{CoreError, CoreResult};
 
@@ -72,7 +76,37 @@ pub async fn get_gateway<C: ConnectionTrait>(db: &C, id: i64) -> CoreResult<Gate
     Ok(gateway::Entity::find_by_id(id).one(db).await?.ok_or(CoreError::NotFound)?.into())
 }
 
-// PROBE HOOK (gateways area): `POST gateways/<id>/probe` belongs beside these, built on `core::gateways`' mTLS client
+/// What a probe found. `error` never holds a token: a probe issues none.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProbeResult {
+    pub gateway: GatewayInfo,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub millis: u64,
+}
+
+/// TLS and websocket handshake with the gateway's admin port, as `gateways/choose` does it, without issuing a
+/// client token. A failed probe is a result, not an error; both are audited.
+pub async fn probe_gateway(db: &DatabaseConnection, actor: &Actor, tls: &GatewayTls, id: i64) -> CoreResult<ProbeResult> {
+    let g = gateway::Entity::find_by_id(id).one(db).await?.ok_or(CoreError::NotFound)?;
+    let started = Instant::now();
+    let outcome = match GatewayClient::new(tls) {
+        Ok(client) => client.probe(&g).await,
+        Err(e) => Err(e.context("gateway TLS configuration")),
+    };
+    let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let error = outcome.err().map(|e| format!("{e:#}"));
+    audit::record(
+        db,
+        actor,
+        "gateway.probe",
+        "gateway",
+        Some(id.to_string()),
+        json!({"host": g.host, "admin_port": g.admin_port, "ok": error.is_none(), "error": error}),
+    )
+    .await?;
+    Ok(ProbeResult { ok: error.is_none(), gateway: g.into(), error, millis })
+}
 
 pub async fn add_gateway(db: &DatabaseConnection, actor: &Actor, new: NewGateway) -> CoreResult<GatewayInfo> {
     check_host(&new.host)?;

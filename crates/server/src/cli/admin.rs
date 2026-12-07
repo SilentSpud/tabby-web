@@ -105,7 +105,6 @@ pub enum UserCmd {
         #[arg(long)]
         check: bool,
     },
-    // ROLES HOOK (area C): `user roles <user>` could print `core::roles` resolution; grants live under `role`
 }
 
 #[derive(Subcommand)]
@@ -144,7 +143,10 @@ pub enum GatewayCmd {
     Rm {
         id: i64,
     },
-    // PROBE HOOK (gateways area): `gateway probe <id>`
+    /// TLS and websocket handshake with the admin port, issuing no token: test before enabling or upgrading
+    Probe {
+        id: i64,
+    },
 }
 
 #[derive(Args)]
@@ -186,7 +188,7 @@ pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
     let actor = Actor::cli();
     let result = match cmd {
         Command::User { cmd, json } => user(&db, &actor, cmd, json).await,
-        Command::Gateway { cmd, json } => gateway(&db, &actor, cmd, json).await,
+        Command::Gateway { cmd, json } => gateway(&db, &actor, &settings, cmd, json).await,
         Command::Audit { args, json } => audit_log(&db, args, json).await,
     };
     result.map_err(explain)
@@ -311,6 +313,9 @@ async fn user(db: &DatabaseConnection, actor: &Actor, cmd: UserCmd, json: bool) 
                 d.custom_connection_gateway.as_deref().unwrap_or("-"),
                 if d.has_custom_gateway_token { " (with token)" } else { "" }
             );
+            let names: Vec<&str> = d.roles.iter().map(|r| r.role.name.as_str()).collect();
+            let limit = d.connection_limit.map_or_else(|| "unlimited".to_owned(), |n| format!("{n} connections"));
+            println!("roles        {} ({limit}; `tabby role explain` says why)", names.join(", "));
             println!("\nsocial links");
             table(
                 &["ID", "PROVIDER", "UID", "LINKED"],
@@ -482,6 +487,9 @@ fn print_merge(r: &admin::MergeReport) {
     for (id, provider) in &r.social_links_moved {
         println!("     social link {id} ({provider}) moves");
     }
+    for name in &r.role_grants_moved {
+        println!("     role {name}, granted by hand, moves");
+    }
     println!("     survivor's active config: {}", r.survivor_active_config.map_or("none".into(), |id| id.to_string()));
     let lost: Vec<&str> =
         [("staff", r.loser.is_staff), ("superuser", r.loser.is_superuser), ("force_pro", r.loser.force_pro)]
@@ -496,7 +504,13 @@ fn print_merge(r: &admin::MergeReport) {
     println!("     desktop apps syncing with token {} must switch to the survivor's", r.loser_sync_token);
 }
 
-async fn gateway(db: &DatabaseConnection, actor: &Actor, cmd: GatewayCmd, json: bool) -> anyhow::Result<()> {
+async fn gateway(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    settings: &Settings,
+    cmd: GatewayCmd,
+    json: bool,
+) -> anyhow::Result<()> {
     let edit = |id, patch| admin::edit_gateway(db, actor, id, patch);
     let g = match cmd {
         GatewayCmd::List => {
@@ -530,6 +544,17 @@ async fn gateway(db: &DatabaseConnection, actor: &Actor, cmd: GatewayCmd, json: 
         }
         GatewayCmd::Enable { id } => edit(id, GatewayPatch { enabled: Some(true), ..Default::default() }).await?,
         GatewayCmd::Disable { id } => edit(id, GatewayPatch { enabled: Some(false), ..Default::default() }).await?,
+        GatewayCmd::Probe { id } => {
+            let p = admin::probe_gateway(db, actor, &settings.gateway_tls, id).await?;
+            if json {
+                return print_json(&p);
+            }
+            match &p.error {
+                None => println!("gateway {id} ({}:{}) answered in {} ms", p.gateway.host, p.gateway.admin_port, p.millis),
+                Some(e) => bail!("gateway {id} ({}:{}) failed after {} ms: {e}", p.gateway.host, p.gateway.admin_port, p.millis),
+            }
+            return Ok(());
+        }
         GatewayCmd::Rm { id } => {
             admin::remove_gateway(db, actor, id).await?;
             println!("removed gateway {id}");

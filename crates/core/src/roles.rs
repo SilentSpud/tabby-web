@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, TransactionTrait,
+    QueryOrder, TransactionSession, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,7 +17,7 @@ use crate::{CoreError, CoreResult, util};
 pub mod role {
     use sea_orm::entity::prelude::*;
 
-    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, serde::Serialize)]
     #[sea_orm(table_name = "tabby_role")]
     pub struct Model {
         #[sea_orm(primary_key)]
@@ -103,6 +103,18 @@ impl RuleKind {
         }
     }
 
+    /// One line for the CLI and the admin zone.
+    pub fn describe(&self) -> String {
+        match self {
+            RuleKind::GithubSponsor { accounts, min_monthly_usd } => {
+                format!("GitHub sponsor of {} at ${min_monthly_usd}/month or more", accounts.join(" or "))
+            }
+            RuleKind::OidcGroup { provider, group } => format!("member of {group} at {provider}"),
+            RuleKind::Staff => "staff".to_owned(),
+            RuleKind::LoggedIn => "signed in".to_owned(),
+        }
+    }
+
     fn params(&self) -> String {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
@@ -148,14 +160,14 @@ impl RuleKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Rule {
     pub id: i64,
     pub role_id: i64,
     pub kind: RuleKind,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RoleInfo {
     pub role: role::Model,
     pub rules: Vec<Rule>,
@@ -163,7 +175,7 @@ pub struct RoleInfo {
 }
 
 /// Fields for creating or replacing a role.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RoleFields {
     pub name: String,
     pub description: String,
@@ -174,20 +186,21 @@ pub struct RoleFields {
 }
 
 /// Why a user holds a role.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
 pub enum Reason {
     Default,
     Rule(Rule),
     Grant { granted_by: String },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct EffectiveRole {
     pub role: role::Model,
     pub reasons: Vec<Reason>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Resolution {
     /// Default role first, then by name.
     pub roles: Vec<EffectiveRole>,
@@ -228,7 +241,7 @@ fn rules_of(rows: Vec<rule::Model>) -> CoreResult<Vec<Rule>> {
         .collect()
 }
 
-pub async fn list(db: &DatabaseConnection) -> CoreResult<Vec<RoleInfo>> {
+pub async fn list<C: ConnectionTrait>(db: &C) -> CoreResult<Vec<RoleInfo>> {
     let roles = role::Entity::find().order_by_desc(role::Column::IsDefault).order_by_asc(role::Column::Name).all(db).await?;
     let mut rules: BTreeMap<i64, Vec<Rule>> = BTreeMap::new();
     for r in rules_of(rule::Entity::find().order_by_asc(rule::Column::Id).all(db).await?)? {
@@ -287,7 +300,7 @@ async fn clear_default<C: ConnectionTrait>(db: &C, except: i64) -> CoreResult<()
 }
 
 /// Creates a role. The first role becomes the default whatever `is_default` says: there is always exactly one.
-pub async fn create(db: &DatabaseConnection, fields: RoleFields) -> CoreResult<role::Model> {
+pub async fn create<C: ConnectionTrait + TransactionTrait>(db: &C, fields: RoleFields) -> CoreResult<role::Model> {
     validate(&fields)?;
     let txn = db.begin().await?;
     let name = fields.name.trim().to_owned();
@@ -314,7 +327,7 @@ pub async fn create(db: &DatabaseConnection, fields: RoleFields) -> CoreResult<r
 }
 
 /// Replaces a role's fields. Unsetting `is_default` is refused: make another role the default instead.
-pub async fn update(db: &DatabaseConnection, id: i64, fields: RoleFields) -> CoreResult<role::Model> {
+pub async fn update<C: ConnectionTrait + TransactionTrait>(db: &C, id: i64, fields: RoleFields) -> CoreResult<role::Model> {
     validate(&fields)?;
     let txn = db.begin().await?;
     let current = role::Entity::find_by_id(id).one(&txn).await?.ok_or(CoreError::NotFound)?;
@@ -341,7 +354,7 @@ pub async fn update(db: &DatabaseConnection, id: i64, fields: RoleFields) -> Cor
 }
 
 /// Deletes a role with its rules and grants. The default role can't go.
-pub async fn remove(db: &DatabaseConnection, id: i64) -> CoreResult<role::Model> {
+pub async fn remove<C: ConnectionTrait + TransactionTrait>(db: &C, id: i64) -> CoreResult<role::Model> {
     let txn = db.begin().await?;
     let role = role::Entity::find_by_id(id).one(&txn).await?.ok_or(CoreError::NotFound)?;
     if role.is_default {
@@ -355,7 +368,7 @@ pub async fn remove(db: &DatabaseConnection, id: i64) -> CoreResult<role::Model>
     Ok(role)
 }
 
-pub async fn add_rule(db: &DatabaseConnection, role_id: i64, kind: RuleKind) -> CoreResult<Rule> {
+pub async fn add_rule<C: ConnectionTrait>(db: &C, role_id: i64, kind: RuleKind) -> CoreResult<Rule> {
     let kind = kind.normalized()?;
     role::Entity::find_by_id(role_id).one(db).await?.ok_or(CoreError::NotFound)?;
     let row = rule::ActiveModel {
@@ -369,7 +382,7 @@ pub async fn add_rule(db: &DatabaseConnection, role_id: i64, kind: RuleKind) -> 
     Ok(Rule { id: row.id, role_id, kind })
 }
 
-pub async fn remove_rule(db: &DatabaseConnection, rule_id: i64) -> CoreResult<Rule> {
+pub async fn remove_rule<C: ConnectionTrait>(db: &C, rule_id: i64) -> CoreResult<Rule> {
     let row = rule::Entity::find_by_id(rule_id).one(db).await?.ok_or(CoreError::NotFound)?;
     rule::Entity::delete_by_id(rule_id).exec(db).await?;
     Ok(Rule { id: row.id, role_id: row.role_id, kind: RuleKind::from_row(&row.kind, &row.params)? })
@@ -392,7 +405,7 @@ pub async fn grant<C: ConnectionTrait>(db: &C, user_id: i64, role_id: i64, grant
 }
 
 /// False if there was no such grant. Roles from rules can't be revoked here.
-pub async fn revoke(db: &DatabaseConnection, user_id: i64, role_id: i64) -> CoreResult<bool> {
+pub async fn revoke<C: ConnectionTrait>(db: &C, user_id: i64, role_id: i64) -> CoreResult<bool> {
     Ok(grant::Entity::delete_by_id((user_id, role_id)).exec(db).await?.rows_affected > 0)
 }
 
@@ -420,7 +433,7 @@ impl Subject<'_> {
 }
 
 /// `extra_data.groups` per provider, as the login stored them (plan §3.9).
-async fn groups(db: &DatabaseConnection, user_id: i64) -> CoreResult<BTreeMap<String, Vec<String>>> {
+async fn groups<C: ConnectionTrait>(db: &C, user_id: i64) -> CoreResult<BTreeMap<String, Vec<String>>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in social_auth::Entity::find().filter(social_auth::Column::UserId.eq(user_id)).all(db).await? {
         if let Some(Value::Array(gs)) = row.extra().get("groups") {
@@ -433,11 +446,11 @@ async fn groups(db: &DatabaseConnection, user_id: i64) -> CoreResult<BTreeMap<St
 }
 
 /// A user's roles against GitHub; `None` is an anonymous visitor, who gets the default role.
-pub async fn resolve(db: &DatabaseConnection, user: Option<&user::Model>) -> CoreResult<Resolution> {
+pub async fn resolve<C: ConnectionTrait>(db: &C, user: Option<&user::Model>) -> CoreResult<Resolution> {
     resolve_with(db, Sponsors::shared(), user).await
 }
 
-pub async fn resolve_with(db: &DatabaseConnection, sponsors: &Sponsors, user: Option<&user::Model>) -> CoreResult<Resolution> {
+pub async fn resolve_with<C: ConnectionTrait>(db: &C, sponsors: &Sponsors, user: Option<&user::Model>) -> CoreResult<Resolution> {
     let roles = role::Entity::find().order_by_desc(role::Column::IsDefault).order_by_asc(role::Column::Name).all(db).await?;
     let mut held: BTreeMap<i64, Vec<Reason>> = BTreeMap::new();
     let mut is_sponsor = false;
@@ -473,7 +486,7 @@ pub async fn resolve_with(db: &DatabaseConnection, sponsors: &Sponsors, user: Op
 }
 
 /// Roles that would raise the user's limit, for the upgrade dialog: only those with something to show.
-pub async fn upgrade_options(db: &DatabaseConnection, resolution: &Resolution) -> CoreResult<Vec<role::Model>> {
+pub async fn upgrade_options<C: ConnectionTrait>(db: &C, resolution: &Resolution) -> CoreResult<Vec<role::Model>> {
     let Some(current) = resolution.connection_limit else { return Ok(vec![]) };
     Ok(role::Entity::find()
         .order_by_asc(role::Column::Name)
@@ -487,7 +500,7 @@ pub async fn upgrade_options(db: &DatabaseConnection, resolution: &Resolution) -
 }
 
 /// Active users a rule would match, for the admin zone's preview before saving.
-pub async fn preview(db: &DatabaseConnection, sponsors: &Sponsors, kind: &RuleKind) -> CoreResult<Vec<user::Model>> {
+pub async fn preview<C: ConnectionTrait>(db: &C, sponsors: &Sponsors, kind: &RuleKind) -> CoreResult<Vec<user::Model>> {
     let kind = kind.clone().normalized()?;
     let mut users = user::Entity::find().filter(user::Column::IsActive.eq(true));
     if let RuleKind::GithubSponsor { .. } | RuleKind::OidcGroup { .. } = &kind {

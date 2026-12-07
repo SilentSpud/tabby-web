@@ -1,13 +1,13 @@
 //! `tabby role ...`: roles, rules and manual grants (plan §3.9).
 use anyhow::{Context, bail};
 use clap::Subcommand;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::DatabaseConnection;
+use tabby_core::admin::{self, UserRoles};
+use tabby_core::audit::Actor;
 use tabby_core::config::Settings;
 use tabby_core::entities::user;
 use tabby_core::roles::{self, Reason, RoleFields, RuleKind, Seeded};
 use tabby_core::{CoreError, db, gateways};
-
-const GRANTED_BY: &str = "cli";
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -145,12 +145,12 @@ pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
     let Command::Role { cmd } = cmd;
     let conn = db::connect(&settings.database_url).await?;
     roles::seed_from_settings(&conn, &settings).await.map_err(explain).context("is the database migrated? run `tabby migrate`")?;
-    // MERGE: write an audit row for each change below once core::audit lands
+    let actor = Actor::cli();
     match cmd {
         RoleCommand::List => list(&conn).await?,
         RoleCommand::Add { name, max_connections, default, description, upgrade_text, upgrade_url } => {
             let fields = RoleFields { name, description, max_connections, upgrade_text, upgrade_url, is_default: default };
-            let role = roles::create(&conn, fields).await.map_err(explain)?;
+            let role = admin::add_role(&conn, &actor, fields).await.map_err(explain)?;
             println!("added role {} ({})", role.name, limit(role.max_connections));
         }
         RoleCommand::Edit { name, rename, max_connections, unlimited, default, description, upgrade_text, upgrade_url } => {
@@ -167,26 +167,26 @@ pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
                 upgrade_url: upgrade_url.unwrap_or(role.upgrade_url),
                 is_default: default || role.is_default,
             };
-            let role = roles::update(&conn, role.id, fields).await.map_err(explain)?;
+            let role = admin::edit_role(&conn, &actor, role.id, fields).await.map_err(explain)?;
             println!("updated role {} ({})", role.name, limit(role.max_connections));
         }
         RoleCommand::Rm { name } => {
             let role = roles::find(&conn, &name).await.map_err(|e| not_found(e, "role", &name))?;
-            roles::remove(&conn, role.id).await.map_err(explain)?;
+            admin::remove_role(&conn, &actor, role.id).await.map_err(explain)?;
             println!("removed role {}", role.name);
         }
         RoleCommand::Rule { cmd: RuleCommand::Add { role, kind } } => {
             let r = roles::find(&conn, &role).await.map_err(|e| not_found(e, "role", &role))?;
-            let rule = roles::add_rule(&conn, r.id, kind.into()).await.map_err(explain)?;
-            println!("added rule {} to {}: {}", rule.id, r.name, describe(&rule.kind));
+            let rule = admin::add_role_rule(&conn, &actor, r.id, kind.into()).await.map_err(explain)?;
+            println!("added rule {} to {}: {}", rule.id, r.name, rule.kind.describe());
         }
         RoleCommand::Rule { cmd: RuleCommand::Rm { id } } => {
-            let rule = roles::remove_rule(&conn, id).await.map_err(|e| not_found(e, "rule", &id.to_string()))?;
-            println!("removed rule {id}: {}", describe(&rule.kind));
+            let rule = admin::remove_role_rule(&conn, &actor, id).await.map_err(|e| not_found(e, "rule", &id.to_string()))?;
+            println!("removed rule {id}: {}", rule.kind.describe());
         }
         RoleCommand::Grant { user, role } => {
             let (u, r) = (find_user(&conn, &user).await?, roles::find(&conn, &role).await.map_err(|e| not_found(e, "role", &role))?);
-            if roles::grant(&conn, u.id, r.id, GRANTED_BY).await.map_err(explain)? {
+            if admin::grant_role(&conn, &actor, u.id, r.id).await.map_err(explain)? {
                 println!("granted {} to {}", r.name, u.username);
             } else {
                 println!("{} already had {} by hand", u.username, r.name);
@@ -194,7 +194,7 @@ pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
         }
         RoleCommand::Revoke { user, role } => {
             let (u, r) = (find_user(&conn, &user).await?, roles::find(&conn, &role).await.map_err(|e| not_found(e, "role", &role))?);
-            if roles::revoke(&conn, u.id, r.id).await.map_err(explain)? {
+            if admin::revoke_role(&conn, &actor, u.id, r.id).await.map_err(explain)? {
                 println!("revoked {} from {}", r.name, u.username);
             } else {
                 bail!("{} has no manual grant of {} (roles from rules can't be revoked)", u.username, r.name);
@@ -202,26 +202,31 @@ pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
         }
         RoleCommand::Explain { user } => {
             let u = find_user(&conn, &user).await?;
-            let resolution = roles::resolve(&conn, Some(&u)).await.map_err(explain)?;
-            println!("{}: {}", u.username, limit(resolution.connection_limit.map(|n| n as i32)));
-            for held in &resolution.roles {
-                let why: Vec<String> = held
-                    .reasons
-                    .iter()
-                    .map(|r| match r {
-                        Reason::Default => "default role".to_owned(),
-                        Reason::Rule(rule) => format!("rule {}: {}", rule.id, describe(&rule.kind)),
-                        Reason::Grant { granted_by } => format!("granted by {granted_by}"),
-                    })
-                    .collect();
-                println!("  {} ({}): {}", held.role.name, limit(held.role.max_connections), why.join("; "));
-            }
-            for option in roles::upgrade_options(&conn, &resolution).await.map_err(explain)? {
-                println!("  could get {} ({})", option.name, limit(option.max_connections));
-            }
+            print_user_roles(&u.username, &admin::user_roles(&conn, u.id).await.map_err(explain)?);
         }
     }
     Ok(())
+}
+
+/// A user's roles, why they hold each, and what would raise their limit; `user show` prints it too.
+pub fn print_user_roles(username: &str, roles: &UserRoles) {
+    let resolution = &roles.resolution;
+    println!("{username}: {}", limit(resolution.connection_limit.map(|n| i32::try_from(n).unwrap_or(i32::MAX))));
+    for held in &resolution.roles {
+        let why: Vec<String> = held
+            .reasons
+            .iter()
+            .map(|r| match r {
+                Reason::Default => "default role".to_owned(),
+                Reason::Rule(rule) => format!("rule {}: {}", rule.id, rule.kind.describe()),
+                Reason::Grant { granted_by } => format!("granted by {granted_by}"),
+            })
+            .collect();
+        println!("  {} ({}): {}", held.role.name, limit(held.role.max_connections), why.join("; "));
+    }
+    for option in &roles.upgrade_options {
+        println!("  could get {} ({})", option.name, limit(option.max_connections));
+    }
 }
 
 async fn list(conn: &DatabaseConnection) -> anyhow::Result<()> {
@@ -233,7 +238,7 @@ async fn list(conn: &DatabaseConnection) -> anyhow::Result<()> {
             println!("  {}", r.description);
         }
         for rule in &info.rules {
-            println!("  rule {}: {}", rule.id, describe(&rule.kind));
+            println!("  rule {}: {}", rule.id, rule.kind.describe());
         }
     }
     Ok(())
@@ -246,23 +251,8 @@ fn limit(max: Option<i32>) -> String {
     }
 }
 
-fn describe(kind: &RuleKind) -> String {
-    match kind {
-        RuleKind::GithubSponsor { accounts, min_monthly_usd } => {
-            format!("GitHub sponsor of {} at ${min_monthly_usd}/month or more", accounts.join(" or "))
-        }
-        RuleKind::OidcGroup { provider, group } => format!("member of {group} at {provider}"),
-        RuleKind::Staff => "staff".to_owned(),
-        RuleKind::LoggedIn => "signed in".to_owned(),
-    }
-}
-
-async fn find_user(conn: &DatabaseConnection, name: &str) -> anyhow::Result<user::Model> {
-    user::Entity::find()
-        .filter(user::Column::Username.eq(name))
-        .one(conn)
-        .await?
-        .with_context(|| format!("no user named {name:?}"))
+async fn find_user(conn: &DatabaseConnection, key: &str) -> anyhow::Result<user::Model> {
+    admin::find_user(conn, key).await.map_err(|e| not_found(e, "user", key))
 }
 
 fn not_found(e: CoreError, what: &str, name: &str) -> anyhow::Error {

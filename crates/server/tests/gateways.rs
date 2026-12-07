@@ -91,7 +91,8 @@ async fn gateway(
                 }
                 let Ok(mut ws) = tokio_tungstenite::accept_async(tls).await else { return };
                 while let Some(Ok(msg)) = ws.next().await {
-                    if let Ok(text) = msg.into_text() {
+                    // Close frames convert to empty text; only real messages count
+                    if let tokio_tungstenite::tungstenite::Message::Text(text) = msg {
                         let _ = tx.send(text.to_string());
                     }
                 }
@@ -259,4 +260,26 @@ async fn gateway_without_client_certificate_is_refused_by_the_gateway() {
     let (router, _db) = app(&env, true, false, &[("localhost", port)]).await;
     assert_eq!(choose(&router).await.0, StatusCode::SERVICE_UNAVAILABLE);
     assert!(received(&mut rx).await.is_none());
+}
+
+#[tokio::test]
+async fn admin_probe_handshakes_without_issuing_a_token() {
+    use tabby_core::admin::probe_gateway;
+    use tabby_core::audit::Actor;
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let (port, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
+    let env = files(&clients, &pki);
+    let (_router, db) = app(&env, true, false, &[("localhost", port)]).await;
+    let tls = tabby_core::config::GatewayTls {
+        ca: Some(env.ca_file.clone()),
+        certificate: Some(env.cert_file.clone()),
+        key: Some(env.key_file.clone()),
+        insecure: false,
+    };
+    let p = probe_gateway(&db, &Actor::cli(), &tls, 1).await.unwrap();
+    assert!(p.ok, "{:?}", p.error);
+    assert!(received(&mut rx).await.is_none(), "a probe sends nothing");
+    // The same check as choose: an untrusted certificate fails the probe
+    let p = probe_gateway(&db, &Actor::cli(), &tabby_core::config::GatewayTls { ca: None, ..tls }, 1).await.unwrap();
+    assert!(!p.ok);
 }
