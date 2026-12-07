@@ -1,5 +1,6 @@
-// The real server for end-to-end runs: `tabby add-version` into a cached app-dist, then
-// `crates/server/tests/e2e_serve.rs` on a fresh SQLite file with GitHub mocked. Needs `cargo leptos build` first.
+// The real server for end-to-end runs: `cargo leptos build --split` (`--release` with E2E_RELEASE=1), `tabby
+// add-version` into a cached app-dist, then `crates/server/tests/e2e_serve.rs` on a fresh SQLite file with GitHub
+// mocked. Needs `bun run build` first for /bridge.
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
@@ -12,6 +13,11 @@ export const ROOT = resolve(import.meta.dir, '../..')
 export const VERSION = process.env.E2E_TABBY_VERSION ?? '1.0.187-nightly.1'
 // Same value as ALICE_TOKEN in e2e_serve.rs
 export const ALICE_TOKEN = 'e2e0'.repeat(32)
+
+const RELEASE = process.env.E2E_RELEASE === '1'
+// cargo-leptos builds dev sites with `--cfg erase_components`, which changes the SSR markup; the test binary must
+// match the WASM or hydration panics. Same flags as its dev server build, so the two share compiled deps.
+const RUSTFLAGS = RELEASE ? undefined : '--cfg erase_components'
 
 const slash = (p: string): string => p.replace(/\\/g, '/')
 
@@ -33,13 +39,17 @@ function env (dir: string, port: number): NodeJS.ProcessEnv {
     LEPTOS_SITE_ROOT: join(ROOT, 'target/site'),
     LEPTOS_ENV: 'PROD',
     RUST_LOG: process.env.RUST_LOG ?? 'warn',
+    ...(RUSTFLAGS ? { RUSTFLAGS } : {}),
   }
 }
 
 export async function startServer (port = Number(process.env.E2E_PORT ?? 9876)): Promise<Server> {
-  if (!existsSync(join(ROOT, 'target/site/pkg'))) throw new Error('run `cargo leptos build` first')
+  if (!existsSync(join(ROOT, 'public/bridge'))) throw new Error('run `bun run build` first')
   const dir = mkdtempSync(join(tmpdir(), 'tabby-e2e-'))
   const vars = env(dir, port)
+  // Built here so the site and the test binary always come from the same mode
+  const site = spawnSync('cargo', ['leptos', 'build', '--split', ...(RELEASE ? ['--release'] : [])], { cwd: ROOT, env: { ...process.env }, stdio: 'inherit' })
+  if (site.status !== 0) throw new Error('cargo leptos build failed')
   // A real install, once: later runs reuse target/e2e/app-dist
   if (!existsSync(join(ROOT, 'target/e2e/app-dist', VERSION))) {
     const add = spawnSync('cargo', ['run', '-q', '-p', 'tabby-server', '--bin', 'tabby', '--', 'add-version', VERSION], { cwd: ROOT, env: vars, stdio: 'inherit' })

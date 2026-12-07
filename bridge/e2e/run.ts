@@ -1,7 +1,7 @@
 // End to end against the real server (plan §4.6 step 6): login, config switch, settings, admin refusal and an
 // audited admin change, and the bridge contract with a real Tabby build in the iframe.
 //
-//   cargo leptos build && cd bridge && bun run test:e2e
+//   cd bridge && bun run build && bun run test:e2e    (E2E_RELEASE=1 for a release site; it runs cargo leptos build)
 import { chromium } from 'playwright'
 import type { Browser, Frame, Page } from 'playwright'
 import { ALICE_TOKEN, VERSION, login, startServer } from './server'
@@ -16,6 +16,9 @@ async function newPage (browser: Browser, errors: string[]): Promise<Page> {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('pageerror', e => { errors.push(e.message) })
+  // Failed requests explain most hangs, e.g. a missing /pkg or /bridge asset
+  page.on('requestfailed', r => { errors.push(`request failed: ${r.url()} (${r.failure()?.errorText ?? ''})`) })
+  page.on('response', r => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`) })
   return page
 }
 
@@ -137,12 +140,19 @@ async function main (): Promise<void> {
     check((await api(alice, `/api/1/user`)).username === 'alice', 'admin session still works')
     const after = await dave.goto(`${base}/`)
     check(after?.ok() === true && await dave.getByTitle('Log in').count() === 1, 'the deactivated user is logged out')
+  } catch (e) {
+    // Leave the next failure self-explaining: where each page was and what it logged
+    for (const page of browser.contexts().flatMap(c => c.pages())) {
+      console.error(`page ${page.url()}\n${(await page.locator('body').innerText().catch(() => '')).slice(0, 400)}`)
+    }
+    console.error(`page errors:\n  ${errors.join('\n  ') || '(none)'}`)
+    throw e
   } finally {
     await browser.close()
     server.stop()
   }
-  // Tabby's own dist logs its missing optional assets; the 403 pages log their status
-  const real = errors.filter(e => !/403|favicon|Failed to load resource/.test(e))
+  // Tabby's own dist logs its missing optional assets, the 403 pages log their status and navigations abort requests
+  const real = errors.filter(e => !/403|favicon|Failed to load resource|^\d{3} |ERR_ABORTED/.test(e))
   check(real.length === 0, `no console errors${real.length ? `: ${real.join(' | ')}` : ''}`)
   if (failures.length) {
     console.error(`\n${failures.length} failed`)
