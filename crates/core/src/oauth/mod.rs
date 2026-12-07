@@ -17,7 +17,7 @@ mod pipeline;
 mod providers;
 mod redirect;
 
-pub use pipeline::complete;
+pub use pipeline::{GithubLink, complete, github_links};
 pub use redirect::safe_next;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

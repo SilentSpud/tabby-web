@@ -1,5 +1,5 @@
-//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4), and bugs B3, B10
-//! and B14 against their `fixtures/bugs/<id>.json`.
+//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4), and bugs B3, B10, B14
+//! and B15 against their `fixtures/bugs/<id>.json`.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,7 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrai
 use serde_json::{Value, json};
 use tabby_core::config::Settings;
 use tabby_core::entities::{social_auth, user};
-use tabby_core::{db, util};
+use tabby_core::{db, oauth, util};
 use tabby_server::{AppState, build_router};
 use tower::ServiceExt;
 use url::Url;
@@ -509,6 +509,35 @@ async fn ambiguous_verified_email_refused() {
     assert!(String::from_utf8_lossy(&body).contains("contact your administrator"));
     assert_eq!(e.counts().await, (2, 0));
     assert_eq!(e.session_user(&jar).await, None);
+}
+
+/// Connect a second account while logged in, then try one that belongs to someone else (B15's setup).
+#[tokio::test]
+async fn b15_connect_and_github_links() {
+    let fixture = bug("B15");
+    assert!(fixture["expected"]["rule"].as_str().unwrap().contains("github_username from the oldest"));
+    let e = env().await;
+    let mut jar = Jar::new();
+    e.login("github", "dave", None, &mut jar).await;
+    let dave = e.session_user(&jar).await.unwrap();
+    let xsrf = jar["XSRF-TOKEN"].clone();
+    let res = e.login("github", "carol-gh", None, &mut jar).await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    assert_eq!(e.session_user(&jar).await, Some(dave), "still dave");
+    assert_eq!(jar["XSRF-TOKEN"], xsrf, "no login, so no CSRF rotation");
+    let links = oauth::github_links(&e.db, dave).await.unwrap();
+    let logins: Vec<_> = links.iter().map(|l| l.login.as_deref().unwrap()).collect();
+    assert_eq!(logins, ["dave", "carol-gh"]);
+    assert_eq!(links[1].access_token.as_deref(), Some("gho_carol-gh"));
+    assert!(!format!("{links:?}").contains("gho_"), "Debug redacts tokens");
+
+    let mut other = Jar::new();
+    e.login("github", "erin", None, &mut other).await;
+    let before = e.counts().await;
+    let res = e.login("github", "erin", None, &mut jar).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN, "already associated");
+    assert_eq!(e.counts().await, before);
+    assert_eq!(e.session_user(&jar).await, Some(dave));
 }
 
 #[tokio::test]

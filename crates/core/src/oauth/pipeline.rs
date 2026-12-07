@@ -2,13 +2,14 @@
 use sea_orm::sea_query::{Expr, ExprTrait, Func};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    QueryFilter, QuerySelect, SqlErr, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, SqlErr, TransactionTrait,
 };
 use serde_json::Value;
 
 use super::{Backend, Identity, LoginError};
 use crate::entities::{social_auth, user};
 use crate::util;
+use crate::{CoreError, CoreResult};
 
 const USERNAME_MAX: usize = 150;
 const NAME_MAX: usize = 150;
@@ -186,6 +187,45 @@ async fn create_user<C: ConnectionTrait>(db: &C, id: &Identity) -> Result<user::
     .insert(db)
     .await
     .map_err(LoginError::from)
+}
+
+/// One GitHub account linked to a user.
+#[derive(Clone)]
+pub struct GithubLink {
+    pub uid: String,
+    pub login: Option<String>,
+    pub access_token: Option<String>,
+}
+
+impl std::fmt::Debug for GithubLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GithubLink")
+            .field("uid", &self.uid)
+            .field("login", &self.login)
+            .field("access_token", &self.access_token.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// The user's GitHub links, oldest first: `github_username` comes from the first, the sponsor check reads all
+/// of them (B15).
+pub async fn github_links<C: ConnectionTrait>(db: &C, user_id: i64) -> CoreResult<Vec<GithubLink>> {
+    let rows = social_auth::Entity::find()
+        .filter(social_auth::Column::Provider.eq(Backend::Github.name()))
+        .filter(social_auth::Column::UserId.eq(user_id))
+        .order_by_asc(social_auth::Column::Created)
+        .order_by_asc(social_auth::Column::Id)
+        .all(db)
+        .await
+        .map_err(CoreError::from)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let extra = r.extra();
+            let text = |k: &str| extra.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_owned);
+            GithubLink { login: text("login"), access_token: text("access_token"), uid: r.uid }
+        })
+        .collect())
 }
 
 #[cfg(test)]
