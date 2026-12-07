@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "social-complete-no-session",
+  "client": "c3",
   "note": "Callback without the login's session: state can't be checked",
   "request": {
     "method": "GET",

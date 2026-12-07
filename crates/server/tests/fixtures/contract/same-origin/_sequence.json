@@ -1,0 +1,365 @@
+{
+  "variant": "same-origin",
+  "note": "No FRONTEND_URL: one host serves the UI and the API",
+  "steps": [
+    {
+      "case": "index-root",
+      "client": "c1"
+    },
+    {
+      "case": "index-login",
+      "client": "c1"
+    },
+    {
+      "case": "index-app",
+      "client": "c1"
+    },
+    {
+      "case": "index-about",
+      "client": "c1"
+    },
+    {
+      "case": "index-about-features",
+      "client": "c1"
+    },
+    {
+      "case": "terminal",
+      "client": "c1"
+    },
+    {
+      "case": "demo",
+      "client": "c1"
+    },
+    {
+      "case": "static-asset",
+      "client": "c1"
+    },
+    {
+      "case": "static-missing",
+      "client": "c1"
+    },
+    {
+      "case": "app-dist-file",
+      "client": "c1"
+    },
+    {
+      "case": "app-dist-missing",
+      "client": "c1"
+    },
+    {
+      "case": "app-dist-unknown-version",
+      "client": "c1"
+    },
+    {
+      "case": "providers",
+      "client": "c1"
+    },
+    {
+      "case": "versions",
+      "client": "c1"
+    },
+    {
+      "case": "versions-trailing-slash",
+      "client": "c1"
+    },
+    {
+      "case": "user-anonymous",
+      "client": "c1"
+    },
+    {
+      "case": "user-put-anonymous",
+      "client": "c1"
+    },
+    {
+      "case": "configs-anonymous",
+      "client": "c1"
+    },
+    {
+      "case": "config-anonymous",
+      "client": "c1"
+    },
+    {
+      "case": "configs-post-anonymous",
+      "client": "c1"
+    },
+    {
+      "case": "gateways-choose-none",
+      "client": "c1"
+    },
+    {
+      "case": "logout-anonymous",
+      "client": "c1"
+    },
+    {
+      "case": "social-login-no-slash",
+      "client": "c1"
+    },
+    {
+      "case": "social-login-oidc",
+      "client": "c2"
+    },
+    {
+      "case": "social-login-github",
+      "client": "c3"
+    },
+    {
+      "case": "social-login-unconfigured",
+      "client": "c3"
+    },
+    {
+      "case": "social-login-unknown",
+      "client": "c3"
+    },
+    {
+      "case": "social-complete-no-session",
+      "client": "c3"
+    },
+    {
+      "case": "not-found-api",
+      "client": "c1"
+    },
+    {
+      "case": "not-found",
+      "client": "c1"
+    },
+    {
+      "case": "admin",
+      "client": "c1"
+    },
+    {
+      "case": "options-configs",
+      "client": "c1"
+    },
+    {
+      "case": "user-bearer",
+      "client": "c4"
+    },
+    {
+      "case": "user-query-token",
+      "client": "c5"
+    },
+    {
+      "case": "user-bearer-invalid",
+      "client": "c6"
+    },
+    {
+      "case": "user-bearer-wrong-scheme",
+      "client": "c6"
+    },
+    {
+      "case": "user-put",
+      "client": "c4"
+    },
+    {
+      "case": "user-put-readonly-fields",
+      "client": "c4"
+    },
+    {
+      "case": "user-put-clear-gateway",
+      "client": "c4"
+    },
+    {
+      "case": "user-put-bad-active-config",
+      "client": "c4"
+    },
+    {
+      "case": "configs-list",
+      "client": "c4"
+    },
+    {
+      "case": "config-get",
+      "client": "c4"
+    },
+    {
+      "case": "config-get-other-user",
+      "client": "c4"
+    },
+    {
+      "case": "config-get-missing",
+      "client": "c4"
+    },
+    {
+      "case": "config-get-non-numeric",
+      "client": "c4"
+    },
+    {
+      "case": "config-create",
+      "client": "c4"
+    },
+    {
+      "case": "config-create-unnamed",
+      "client": "c4"
+    },
+    {
+      "case": "config-create-user-ignored",
+      "client": "c4"
+    },
+    {
+      "case": "config-create-invalid",
+      "client": "c4"
+    },
+    {
+      "case": "config-create-long-version",
+      "client": "c4"
+    },
+    {
+      "case": "config-create-form-encoded",
+      "client": "c4"
+    },
+    {
+      "case": "config-put",
+      "client": "c4"
+    },
+    {
+      "case": "config-put-missing-name",
+      "client": "c4"
+    },
+    {
+      "case": "config-patch",
+      "client": "c4"
+    },
+    {
+      "case": "config-patch-other-user",
+      "client": "c4"
+    },
+    {
+      "case": "config-delete",
+      "client": "c4"
+    },
+    {
+      "case": "config-delete-other-user",
+      "client": "c4"
+    },
+    {
+      "case": "config-delete-active",
+      "client": "c4"
+    },
+    {
+      "case": "user-after-active-delete",
+      "client": "c4"
+    },
+    {
+      "case": "logout-bearer",
+      "client": "c4"
+    },
+    {
+      "case": "user-bearer-after-logout",
+      "client": "c4"
+    },
+    {
+      "login": {
+        "client": "c7",
+        "provider": "github",
+        "persona": "frank",
+        "next": null,
+        "case": "github-complete-new-user"
+      }
+    },
+    {
+      "case": "user-session",
+      "client": "c7"
+    },
+    {
+      "case": "user-put-session-no-csrf",
+      "client": "c7"
+    },
+    {
+      "case": "user-put-session-csrf",
+      "client": "c7"
+    },
+    {
+      "case": "configs-list-session-new-user",
+      "client": "c7"
+    },
+    {
+      "case": "config-create-session-no-csrf",
+      "client": "c7"
+    },
+    {
+      "case": "config-create-session-csrf",
+      "client": "c7"
+    },
+    {
+      "case": "logout-session-no-csrf",
+      "client": "c7"
+    },
+    {
+      "case": "logout-session-csrf",
+      "client": "c7"
+    },
+    {
+      "case": "user-after-logout",
+      "client": "c7"
+    },
+    {
+      "login": {
+        "client": "c8",
+        "provider": "github",
+        "persona": "frank",
+        "next": null,
+        "case": "github-complete-returning-user"
+      }
+    },
+    {
+      "case": "user-session-returning",
+      "client": "c8"
+    },
+    {
+      "login": {
+        "client": "c9",
+        "provider": "github",
+        "persona": "frank",
+        "next": "/app",
+        "case": "github-complete-next-relative"
+      }
+    },
+    {
+      "login": {
+        "client": "c10",
+        "provider": "github",
+        "persona": "alice-gh",
+        "next": null,
+        "case": "github-complete-email-match"
+      }
+    },
+    {
+      "case": "user-session-email-match",
+      "client": "c10"
+    },
+    {
+      "login": {
+        "client": "c11",
+        "provider": "github",
+        "persona": "frank",
+        "next": null,
+        "case": null
+      }
+    },
+    {
+      "login": {
+        "client": "c11",
+        "provider": "github",
+        "persona": "carol-gh",
+        "next": null,
+        "case": "github-complete-connect"
+      }
+    },
+    {
+      "case": "user-session-github-connected",
+      "client": "c11"
+    },
+    {
+      "login": {
+        "client": "c11",
+        "provider": "github",
+        "persona": "alice-gh",
+        "next": null,
+        "case": "github-complete-already-associated"
+      }
+    },
+    {
+      "case": "user-session-after-conflict",
+      "client": "c11"
+    }
+  ]
+}

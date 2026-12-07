@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "config-patch",
+  "client": "c4",
   "request": {
     "method": "PATCH",
     "path": "/api/1/configs/1",

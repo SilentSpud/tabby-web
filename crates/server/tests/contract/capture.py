@@ -189,8 +189,23 @@ def write(path, data):
 
 
 class Variant:
+    """One backend configuration. Also records the order of everything sent to it, logins included, in
+    _sequence.json, so a replay rebuilds the same server state (ids, sessions) before each case."""
+
     def __init__(self, name, host, note):
         self.name, self.host, self.note = name, host, note
+        self.steps = []
+        self.clients = {}
+
+    def label(self, client):
+        return self.clients.setdefault(id(client), f"c{len(self.clients) + 1}")
+
+    def login(self, client, provider, persona, next_url, record_as):
+        self.steps.append({"login": {"client": self.label(client), "provider": provider, "persona": persona,
+                                     "next": next_url, "case": record_as}})
+
+    def save_sequence(self):
+        write(OUT / "contract" / self.name / "_sequence.json", {"variant": self.name, "note": self.note, "steps": self.steps})
 
     def case(self, name, client, method, path, auth=None, headers=None, json_body=None, raw_body=None, note=None):
         headers = dict(headers or {})
@@ -200,7 +215,8 @@ class Variant:
         if client.jar.get(self.host):
             sent["Cookie"] = "; ".join(sorted(client.jar[self.host]))
         r = client.request(method, path, headers=headers, json_body=json_body, body=raw_body)
-        record = {"variant": self.name, "case": name}
+        self.steps.append({"case": name, "client": self.label(client)})
+        record = {"variant": self.name, "case": name, "client": self.label(client)}
         if note:
             record["note"] = note
         record["request"] = describe_request(method, path, auth, {k: v for k, v in sent.items() if k != "Cookie"},
@@ -248,6 +264,7 @@ def follow_until(client, url, stop_host, steps=None, form=None, limit=15):
 
 def github_login(variant, client, persona, next_url=None, record_as=None):
     start = "/api/1/auth/social/login/github/" + (f"?next={quote(next_url, safe='')}" if next_url else "")
+    variant.login(client, "github", persona, next_url, record_as)
     r = client.get(start)
     assert r.status == 302, (r.status, r.body[:300])
     authorize = r.header("location") + "&login_as=" + persona
@@ -255,7 +272,9 @@ def github_login(variant, client, persona, next_url=None, record_as=None):
     parts = urlsplit(callback)
     target = parts.path + "?" + parts.query
     if record_as:
-        return variant.case(record_as, client, "GET", target, auth="github callback")
+        r = variant.case(record_as, client, "GET", target, auth="github callback")
+        variant.steps.pop()  # the login step above already stands for this case
+        return r
     return client.get(target)
 
 
@@ -395,6 +414,7 @@ def same_origin():
     github_login(v, link, "alice-gh", record_as="github-complete-already-associated")
     v.case("user-session-after-conflict", link, "GET", "/api/1/user", auth="session frank?",
            note="alice-gh belongs to alice: social_core raises AuthAlreadyAssociated")
+    v.save_sequence()
 
 
 def split(name, host, frontend, note):
@@ -421,6 +441,7 @@ def split(name, host, frontend, note):
     v.case("user-put-session-csrf", frank, "PUT", "/api/1/user", auth="session frank",
            headers={"Origin": frontend, "Referer": frontend + "/app", **frank.csrf_headers()},
            json_body={"custom_connection_gateway": "wss://x"})
+    v.save_sequence()
 
 
 # ---- bugs ------------------------------------------------------------------------------------------------

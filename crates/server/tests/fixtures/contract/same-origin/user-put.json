@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-put",
+  "client": "c4",
   "request": {
     "method": "PUT",
     "path": "/api/1/user",

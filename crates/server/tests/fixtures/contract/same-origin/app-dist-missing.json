@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "app-dist-missing",
+  "client": "c1",
   "request": {
     "method": "GET",
     "path": "/app-dist/1.0.187-nightly.1/tabby-web-container/nope.js"

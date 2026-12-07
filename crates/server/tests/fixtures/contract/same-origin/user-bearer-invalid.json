@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-bearer-invalid",
+  "client": "c6",
   "request": {
     "method": "GET",
     "path": "/api/1/user",

@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "logout-bearer",
+  "client": "c4",
   "note": "Token requests never persist a session, so this is a no-op for the token",
   "request": {
     "method": "POST",

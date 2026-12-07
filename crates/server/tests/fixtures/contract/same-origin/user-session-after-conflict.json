@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-session-after-conflict",
+  "client": "c11",
   "note": "alice-gh belongs to alice: social_core raises AuthAlreadyAssociated",
   "request": {
     "method": "GET",

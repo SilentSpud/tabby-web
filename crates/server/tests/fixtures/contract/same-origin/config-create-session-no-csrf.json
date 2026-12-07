@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "config-create-session-no-csrf",
+  "client": "c7",
   "request": {
     "method": "POST",
     "path": "/api/1/configs",

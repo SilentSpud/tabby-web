@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "social-login-unconfigured",
+  "client": "c3",
   "note": "Backend installed but has no key or secret",
   "request": {
     "method": "GET",

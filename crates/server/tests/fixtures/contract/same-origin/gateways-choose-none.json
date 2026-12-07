@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "gateways-choose-none",
+  "client": "c1",
   "request": {
     "method": "POST",
     "path": "/api/1/gateways/choose",

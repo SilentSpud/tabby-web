@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-session-email-match",
+  "client": "c10",
   "note": "associate_by_email: the seeded alice (id 1) gets the GitHub link, no new user",
   "request": {
     "method": "GET",

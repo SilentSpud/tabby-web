@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "config-delete-active",
+  "client": "c4",
   "note": "Deleting the active config: active_config becomes null (SET_NULL)",
   "request": {
     "method": "DELETE",

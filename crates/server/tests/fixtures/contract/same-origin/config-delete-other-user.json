@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "config-delete-other-user",
+  "client": "c4",
   "request": {
     "method": "DELETE",
     "path": "/api/1/configs/3",

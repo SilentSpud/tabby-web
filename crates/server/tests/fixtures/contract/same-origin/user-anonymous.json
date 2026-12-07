@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-anonymous",
+  "client": "c1",
   "request": {
     "method": "GET",
     "path": "/api/1/user"

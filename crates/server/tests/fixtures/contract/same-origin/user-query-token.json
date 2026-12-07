@@ -1,6 +1,7 @@
 {
   "variant": "same-origin",
   "case": "user-query-token",
+  "client": "c5",
   "request": {
     "method": "GET",
     "path": "/api/1/user?auth_token=<alice-token>",
