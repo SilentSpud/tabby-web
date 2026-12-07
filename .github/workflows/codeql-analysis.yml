@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # javascript-typescript covers bridge/ (and frontend/ until Phase 3 deletes it)
+        # javascript-typescript covers bridge/
         language: [rust, javascript-typescript]
     steps:
       - uses: actions/checkout@v5

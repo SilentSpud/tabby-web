@@ -16,9 +16,8 @@ fork-only now. A fix that also applies to upstream's Python or TypeScript is off
 
 ## Repository layout
 
-One Cargo workspace (edition 2024) builds the `tabby` binary and the UI's WebAssembly bundle. `backend/` and
-`frontend/` are the old Django and Angular code, kept until Phase 3 deletes them one release after cutover; don't
-change them except to fix the running Django version.
+One Cargo workspace (edition 2024) builds the `tabby` binary and the UI's WebAssembly bundle. The Django and Angular
+code is gone; the last release that shipped it is the rollback target (`docs/DEPLOYMENT.md`).
 
 | Path | What it is |
 | --- | --- |
@@ -32,9 +31,6 @@ change them except to fix the running Django version.
 | `public/` | Static assets copied into the site root: fonts, icons, `terminal.html`, `demo.html` |
 | `docs/` | `DEPLOYMENT.md` (deployment and upgrade guide), `RELEASE_NOTES.md`, `MIGRATION_PLAN.md` |
 | `Dockerfile` | Bun bridge → cargo-leptos site → cross-compiled `tabby` → `add-version` bundle → Debian slim runtime |
-
-`backend/node_modules/.yarn-integrity` and `backend/yarn.lock` are stray tracked files from upstream. Leave them
-alone rather than deleting them in an unrelated change.
 
 ## Commands
 
@@ -59,7 +55,7 @@ enough for development.
 
 `.github/workflows/ci.yml` runs `cargo fmt --check`, the three clippy runs, `cargo test` on SQLite and again against
 MariaDB and Postgres service containers (after `tabby migrate` twice), the bridge typecheck/build/test, and a
-release `cargo leptos build`. The old Django and Angular lints run there too until Phase 3. All of it must pass
+release `cargo leptos build`. All of it must pass
 before every commit; run at least fmt, clippy and the tests locally. `codeql-analysis.yml` scans Rust and
 JavaScript/TypeScript, `docker.yml` builds the amd64 + arm64 image. Validate workflow edits with `actionlint`.
 
@@ -101,8 +97,8 @@ Login buttons are built from what is configured, so a provider has five places t
 
 The Rust server owns the Django schema (`app_user`, `app_config`, `app_gateway`, `social_auth_usersocialauth`) and
 adds its own `tabby_*` tables. Change the schema with a new `crates/migration/src/mNNNN_*.rs`, registered in
-`lib.rs`. Never edit a migration that has already been committed. Until Phase 3 deletes `backend/`, migrations only
-add, so the Django image can still run on the same database for rollback. MariaDB/MySQL is the default deployment,
+`lib.rs`. Never edit a migration that has already been committed. Migrations only add
+while a Django release is still a supported rollback target (`docs/DEPLOYMENT.md`). MariaDB/MySQL is the default deployment,
 SQLite the common dev setup, and Postgres fully supported: write SQL all three accept, or one file per dialect in
 `src/sql/`, and run the tests against all three when a migration or query changes.
 
@@ -137,8 +133,8 @@ commit or a pull request description. That includes `Claude-Session:` links and 
 links or emoji. This overrides any tool's default attribution. Catch a slip before you push: once a commit is on
 `origin` or `github`, rewriting it is the maintainer's call.
 
-Version bumps go through `bumpversion` (`.bumpversion.cfg`), which updates `frontend/package.json` and
-`backend/pyproject.toml` together and tags the commit. Don't edit either version by hand.
+Version bumps go through `bumpversion` (`.bumpversion.cfg`), which updates the workspace `Cargo.toml` and
+`bridge/package.json` together and tags the commit. Don't edit either version by hand.
 
 ## Comments
 

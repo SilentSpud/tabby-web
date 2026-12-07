@@ -160,7 +160,7 @@ impl Settings {
                 .to_owned(),
             frontend_build_dir: get(env, "FRONTEND_BUILD_DIR")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("frontend/build")),
+                .unwrap_or_else(|| PathBuf::from("target/site")),
             social,
             gateway_tls,
             github_eligible_sponsorships: get(env, "GITHUB_ELIGIBLE_SPONSORSHIPS")
