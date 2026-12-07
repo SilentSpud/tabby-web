@@ -44,7 +44,8 @@ RUN cargo chef cook --profile wasm-release --target wasm32-unknown-unknown --tar
         -p tabby-app --no-default-features --features hydrate --recipe-path recipe.json
 COPY . .
 COPY --from=bridge /src/public/bridge public/bridge
-RUN cargo leptos build --release --frontend-only --cargo-locked \
+# --split: the admin routes are lazy and ship as their own WASM chunks
+RUN cargo leptos build --release --split --frontend-only --cargo-locked \
     && test -d target/site/pkg
 
 # ----

@@ -6,14 +6,13 @@
 //! [`audit::Actor::web`]; the admin services make the finer checks (superuser targets, self-demotion).
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::{Value, json};
 use tabby_core::audit::{self, Actor, ActorKind, AuditFilter};
 use tabby_core::config::Settings;
 use tabby_core::configs::{self, ConfigInput, NAME_MAX};
-use tabby_core::entities::{gateway, user};
+use tabby_core::entities::user;
 use tabby_core::roles::{self, Reason, RoleFields, RuleKind};
 use tabby_core::storage::Storage;
 use tabby_core::users::{self, ProfileUpdate};
@@ -408,39 +407,30 @@ impl Backend {
             upgrade_url: input.upgrade_url.unwrap_or_default(),
             is_default: input.is_default,
         };
-        // FOLLOW-UP: admin::save_role, which audits in the same transaction
-        let (model, action) = match input.id {
-            Some(id) => (roles::update(&self.db, id, fields).await?, "role.update"),
-            None => (roles::create(&self.db, fields).await?, "role.create"),
+        let model = match input.id {
+            Some(id) => admin::edit_role(&self.db, &actor, id, fields).await?,
+            None => admin::add_role(&self.db, &actor, fields).await?,
         };
-        self.record(&actor, action, "role", model.id, json!({"name": model.name})).await?;
         self.role(viewer, model.id).await
     }
 
     pub async fn admin_delete_role(&self, viewer: &Viewer, id: i64) -> BResult<()> {
         let (_, actor) = self.superuser(viewer).await?;
-        // FOLLOW-UP: admin::remove_role
-        let role = roles::remove(&self.db, id).await?;
-        self.record(&actor, "role.remove", "role", id, json!({"name": role.name})).await
+        admin::remove_role(&self.db, &actor, id).await?;
+        Ok(())
     }
 
     /// `params` is JSON as typed in the form.
     pub async fn admin_add_rule(&self, viewer: &Viewer, role_id: i64, kind: String, params: String) -> BResult<RoleRule> {
         let (_, actor) = self.superuser(viewer).await?;
         let kind = rule_kind(&kind, &params)?;
-        // FOLLOW-UP: admin::add_rule
-        let rule = roles::add_rule(&self.db, role_id, kind).await?;
-        let out = role_rule(rule);
-        self.record(&actor, "role.add_rule", "role", role_id, json!({"rule_id": out.id, "kind": out.kind})).await?;
-        Ok(out)
+        Ok(role_rule(admin::add_role_rule(&self.db, &actor, role_id, kind).await?))
     }
 
     pub async fn admin_remove_rule(&self, viewer: &Viewer, rule_id: i64) -> BResult<()> {
         let (_, actor) = self.superuser(viewer).await?;
-        // FOLLOW-UP: admin::remove_rule
-        let rule = roles::remove_rule(&self.db, rule_id).await?;
-        let detail = json!({"rule_id": rule_id, "kind": rule.kind.name()});
-        self.record(&actor, "role.remove_rule", "role", rule.role_id, detail).await
+        admin::remove_role_rule(&self.db, &actor, rule_id).await?;
+        Ok(())
     }
 
     /// Usernames the rule would match, before saving it.
@@ -452,13 +442,12 @@ impl Backend {
     }
 
     pub async fn admin_grant(&self, viewer: &Viewer, role_id: i64, username: String) -> BResult<RoleGrant> {
-        let (me, actor) = self.superuser(viewer).await?;
+        // Staff may grant, as they could set force_pro; defining roles stays with superusers
+        let (me, actor) = self.actor(viewer).await?;
         let target = admin::find_user(&self.db, username.trim()).await?;
-        // FOLLOW-UP: admin::grant_role
-        if !roles::grant(&self.db, target.id, role_id, &me.username).await? {
+        if !admin::grant_role(&self.db, &actor, target.id, role_id).await? {
             return Err(BackendError::new(400, format!("{} already has this role by hand.", target.username)));
         }
-        self.record(&actor, "role.grant", "user", target.id, json!({"role_id": role_id})).await?;
         Ok(RoleGrant {
             user_id: target.id,
             username: target.username,
@@ -468,12 +457,11 @@ impl Backend {
     }
 
     pub async fn admin_revoke(&self, viewer: &Viewer, role_id: i64, user_id: i64) -> BResult<()> {
-        let (_, actor) = self.superuser(viewer).await?;
-        // FOLLOW-UP: admin::revoke_role
-        if !roles::revoke(&self.db, user_id, role_id).await? {
+        let (_, actor) = self.actor(viewer).await?;
+        if !admin::revoke_role(&self.db, &actor, user_id, role_id).await? {
             return Err(BackendError::not_found());
         }
-        self.record(&actor, "role.revoke", "user", user_id, json!({"role_id": role_id})).await
+        Ok(())
     }
 
     pub async fn admin_duplicates(&self, viewer: &Viewer) -> BResult<Vec<DuplicatePair>> {
@@ -548,21 +536,10 @@ impl Backend {
     }
 
     pub async fn admin_probe_gateway(&self, viewer: &Viewer, id: i64) -> BResult<ProbeResult> {
-        self.actor(viewer).await?;
-        // FOLLOW-UP: admin::probe_gateway
-        let g = gateway::Entity::find_by_id(id)
-            .one(&self.db)
-            .await
-            .map_err(CoreError::from)?
-            .ok_or_else(BackendError::not_found)?;
-        let client = tabby_core::gateways::GatewayClient::new(&self.settings.gateway_tls).map_err(CoreError::from)?;
-        let start = Instant::now();
-        let outcome = client.probe(&g).await;
-        let millis = start.elapsed().as_millis() as u64;
-        Ok(match outcome {
-            Ok(()) => ProbeResult { ok: true, message: "Reachable".into(), millis },
-            Err(e) => ProbeResult { ok: false, message: format!("{e:#}"), millis },
-        })
+        let (_, actor) = self.actor(viewer).await?;
+        let r = admin::probe_gateway(&self.db, &actor, &self.settings.gateway_tls, id).await?;
+        let message = if r.ok { "Reachable".to_owned() } else { r.error.unwrap_or_default() };
+        Ok(ProbeResult { ok: r.ok, message, millis: r.millis })
     }
 
     pub async fn admin_versions(&self, viewer: &Viewer) -> BResult<Vec<AdminVersion>> {
@@ -609,7 +586,6 @@ impl Backend {
             let (state, message) = match result {
                 Ok(()) => {
                     catalog.invalidate().await;
-                    // FOLLOW-UP: admin::install_version, which audits itself
                     let detail = json!({"version": version});
                     if let Err(e) = audit::record(&db, &actor, "version.install", "version", Some(version.clone()), detail).await {
                         tracing::error!("auditing version.install: {e}");
@@ -642,7 +618,6 @@ impl Backend {
             return Err(BackendError::not_found());
         }
         self.catalog.invalidate().await;
-        // FOLLOW-UP: admin::remove_version
         audit::record(&self.db, &actor, "version.remove", "version", Some(version.clone()), json!({"version": version}))
             .await?;
         Ok(())
@@ -675,10 +650,6 @@ impl Backend {
             target_id: e.target_id.unwrap_or_default(),
             detail: e.detail,
         }))
-    }
-
-    async fn record(&self, actor: &Actor, action: &str, target_type: &str, target_id: i64, detail: Value) -> BResult<()> {
-        Ok(audit::record(&self.db, actor, action, target_type, Some(target_id.to_string()), detail).await?)
     }
 }
 
