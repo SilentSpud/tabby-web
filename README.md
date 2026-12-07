@@ -1,190 +1,156 @@
 # Tabby Web
 
-## Note on project status
-
-> [!IMPORTANT]  
-> At this time I don't have the time to work on `tabby-web` and won't be able to provide help or support for it. I'm still happy to merge any fixes/improvement PRs. :v:
-
-
 ![](docs/screenshot.png)
 
-This is the Tabby terminal, served as a web app. It also provides the config sync service for the Tabby app.
+This is the [Tabby terminal](https://github.com/Eugeny/tabby), served as a web app. It also provides the config
+sync service the Tabby desktop app talks to.
+
+This fork replaces upstream's Django backend and Angular frontend with a single Rust server: an
+[axum](https://github.com/tokio-rs/axum) API and a server-rendered [Leptos](https://leptos.dev) UI, plus a small
+TypeScript bridge between the page and the Tabby app in the terminal iframe. Existing deployments upgrade in place:
+same URLs, environment variables, database rows, OAuth callback URLs and sync tokens. See
+[the release notes](docs/RELEASE_NOTES.md) for what changes and [the upgrade guide](docs/DEPLOYMENT.md#upgrading-from-the-django-version)
+before switching an existing instance.
 
 # How it works
 
-Tabby Web serves the [Tabby Terminal](https://github.com/Eugeny/tabby) as a web application while managing multiple config files, authentication, and providing TCP connections via a [separate gateway service](https://github.com/Eugeny/tabby-connection-gateway).
+Tabby Web serves the Tabby app as a web application while managing config files and logins, and provides TCP
+connections through a [separate gateway service](https://github.com/Eugeny/tabby-connection-gateway).
+
+One binary, `tabby`, holds the REST API (`/api/1/`), the OAuth flow, the UI, the admin zone (`/admin`) and the
+command-line admin tools. It migrates the database at startup.
 
 # Documentation
 
-- **[Deployment Guide](docs/DEPLOYMENT.md)** - Complete guide for production deployment
-- **[Connection Gateway](https://github.com/Eugeny/tabby-connection-gateway)** - For SSH/Telnet connections
+- **[Deployment guide](docs/DEPLOYMENT.md)**: Compose, reverse proxies, OAuth setup, roles, upgrading, troubleshooting
+- **[Release notes](docs/RELEASE_NOTES.md)**: behaviour changes from the Django version
+- **[Migration plan](docs/MIGRATION_PLAN.md)**: the design of the Rust rewrite
+- **[Connection gateway](https://github.com/Eugeny/tabby-connection-gateway)**: for SSH and Telnet
 
-# Requirements
-
-## Software Requirements
-
-* Python 3.10+ (3.12 recommended)
-* Node.js 18+ (for frontend build)
-* A database server supported by Django (MariaDB, Postgres, SQLite, etc.)
-* Storage for distribution files - local, S3, GCS or others supported by `fsspec`
-* Docker and Docker Compose (for containerized deployment)
-
-## System Requirements
-
-### Minimum (Build & Run)
-
-| Resource | Requirement |
-|----------|-------------|
-| CPU | 2 cores |
-| RAM | 2GB (4GB recommended for building) |
-| Disk | 5GB |
-
-> **Note:** Building the Docker image requires significant memory for the frontend compilation step. If you're running on a memory-constrained system (like Oracle Cloud Free Tier), consider using a pre-built image or building on a machine with more RAM.
-
-### Runtime Only (Pre-built Image)
-
-| Resource | Requirement |
-|----------|-------------|
-| CPU | 1 core |
-| RAM | 512MB |
-| Disk | 1GB + app distributions |
-
-### Recommended (Production)
-
-| Resource | Requirement |
-|----------|-------------|
-| CPU | 2+ cores |
-| RAM | 2GB |
-| Disk | 10GB |
-
-## Docker Build Requirements
-
-Building the Docker image requires significant resources due to the frontend compilation:
-
-| Resource | Minimum | Recommended |
-|----------|---------|-------------|
-| RAM | 2 GB | 4 GB |
-| CPU | 2 cores | 4 cores |
-| Disk | 5 GB | 10 GB |
-
-**Note:** The frontend build (webpack/Angular) is memory-intensive. If building on constrained systems (like Oracle Cloud Always Free tier with 1GB RAM), consider:
-- Using pre-built images from a CI/CD pipeline
-- Building on a larger machine and pushing to a registry
-- Adding swap space (not recommended for production)
-
-# Quickstart (using `docker-compose`)
+# Quickstart (Docker Compose)
 
 You'll need:
 
-* OAuth credentials from GitHub, GitLab, Google or Microsoft for authentication.
-* For SSH and Telnet: a [`tabby-connection-gateway`](https://github.com/Eugeny/tabby-connection-gateway) to forward traffic.
-
-## Option 1: Pre-built Image (Recommended)
-
-Use the pre-built image from GitHub Container Registry - no build required:
+* OAuth credentials from at least one [provider](#authentication-providers).
+* For SSH and Telnet: a [`tabby-connection-gateway`](https://github.com/Eugeny/tabby-connection-gateway).
 
 ```bash
-docker-compose -f docker-compose.prebuilt.yml up -d
+echo "SECRET_KEY=$(openssl rand -hex 32)" > .env
+docker compose up -d                                       # build from source
+docker compose -f docker-compose.prebuilt.yml up -d        # or pull the published image
 ```
 
-The image is available at `ghcr.io/eugeny/tabby-web:latest`.
+Both start Tabby Web on port 9090 with MariaDB. The image bundles one Tabby version; add others with
+`docker compose exec tabby tabby add-version <version>` (versions are listed on
+[npm](https://www.npmjs.com/package/tabby-web-container)).
 
-## Option 2: Build from Source
-
-If you need to customize the build:
+Make yourself an administrator once you've logged in:
 
 ```bash
-export DOCKER_BUILDKIT=1
-docker-compose up -d
+docker compose exec tabby tabby user set-staff <your username> true --superuser
 ```
 
----
-
-Both options will start Tabby Web on port 9090 with MariaDB as a storage backend.
-
-For SSH and Telnet, once logged in, enter your connection gateway address and auth token in the settings.
+For SSH and Telnet, enter your connection gateway address and auth token in Settings once logged in.
 
 ## Environment variables
 
-* `DATABASE_URL` (required).
-* `APP_DIST_STORAGE`: a `file://`, `s3://`, or `gcs://` URL to store app distros in.
+Read from the environment, or from `.env` in the working directory.
 
-### Authentication Providers
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | required | `mysql://`/`mariadb://`, `postgres://`/`postgresql://`, or `sqlite:///relative.db` / `sqlite:////absolute.db` |
+| `SECRET_KEY` | required unless `DEBUG` | Signs sessions and CSRF tokens. `DJANGO_SECRET_KEY` is still read |
+| `PORT` | `80` | Listening port |
+| `DEBUG` | off | `1`, `true`, `yes` or `on` (any case); anything else is off |
+| `FRONTEND_URL`, `BACKEND_URL` | unset | Split deployments: where `/` redirects and logins land, and the hosts a login's `next` may point at |
+| `CORS_EXTRA_URL` | `FRONTEND_URL` | Origin allowed to call `/api/1/` with credentials |
+| `SESSION_COOKIE_DOMAIN` | the CORS host | Session cookie domain in split deployments |
+| `ALLOW_TABBY_SH_EMBED` | off | Let `https://tabby.sh` frame this instance and call its API |
+| `APP_DIST_STORAGE` | `file://./app-dist` (image: `file:///app-dist`) | Where Tabby versions live: `file://`, `s3://` or `gs://` |
+| `NPM_REGISTRY` | `https://registry.npmjs.org` | Where `add-version` downloads from |
+| `SOCIAL_AUTH_*` | unset | [Login providers](#authentication-providers) |
+| `CONNECTION_GATEWAY_AUTH_CA`, `_CERTIFICATE`, `_KEY` | unset | PEM files for gateway admin connections; must exist at startup |
+| `CONNECTION_GATEWAY_TLS_INSECURE` | off | Skip gateway certificate and hostname checks (the Django behaviour) |
+| `GITHUB_ELIGIBLE_SPONSORSHIPS`, `GITHUB_SPONSORS_MIN_PAYMENT` | unset | Seed the roles on first start only; see [roles](docs/DEPLOYMENT.md#roles-and-connection-limits) |
+| `RUST_LOG` | `info,sqlx=warn` | Log filter |
+| `LEPTOS_SITE_ROOT` and other `LEPTOS_*` | set in the image | Where the UI's compiled assets are |
 
-Only providers with credentials configured will appear as login options. Set the following environment variables for each provider you want to enable:
+`GA_ID`, `GA_DOMAIN` and `DOCKERIZE_ARGS` are no longer used; the server logs a warning if they're set.
 
-| Provider | Environment Variables |
-|----------|----------------------|
-| GitHub | `SOCIAL_AUTH_GITHUB_KEY`, `SOCIAL_AUTH_GITHUB_SECRET` |
-| GitLab | `SOCIAL_AUTH_GITLAB_KEY`, `SOCIAL_AUTH_GITLAB_SECRET` |
-| Google | `SOCIAL_AUTH_GOOGLE_OAUTH2_KEY`, `SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET` |
-| Microsoft (multi-tenant) | `SOCIAL_AUTH_MICROSOFT_GRAPH_KEY`, `SOCIAL_AUTH_MICROSOFT_GRAPH_SECRET` |
-| Azure AD (single-tenant) | `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_KEY`, `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_SECRET`, `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_TENANT_ID` |
-| Auth0 | `SOCIAL_AUTH_AUTH0_DOMAIN`, `SOCIAL_AUTH_AUTH0_KEY`, `SOCIAL_AUTH_AUTH0_SECRET` |
-| Generic OIDC | `SOCIAL_AUTH_OIDC_OIDC_ENDPOINT`, `SOCIAL_AUTH_OIDC_KEY`, `SOCIAL_AUTH_OIDC_SECRET` |
+### Authentication providers
 
-For Auth0, set the callback URL to: `https://your-domain/api/1/auth/social/complete/auth0/`
+Only providers with all their variables set appear as login buttons. Register each callback URL with the provider
+exactly as shown, trailing slash included.
 
-### Generic OIDC Provider
+| Provider | Variables | Callback URL |
+| --- | --- | --- |
+| GitHub | `SOCIAL_AUTH_GITHUB_KEY`, `SOCIAL_AUTH_GITHUB_SECRET` | `/api/1/auth/social/complete/github/` |
+| GitLab | `SOCIAL_AUTH_GITLAB_KEY`, `SOCIAL_AUTH_GITLAB_SECRET`, optional `SOCIAL_AUTH_GITLAB_API_URL` for self-hosted | `/api/1/auth/social/complete/gitlab/` |
+| Google | `SOCIAL_AUTH_GOOGLE_OAUTH2_KEY`, `SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET` | `/api/1/auth/social/complete/google-oauth2/` |
+| Microsoft (any account) | `SOCIAL_AUTH_MICROSOFT_GRAPH_KEY`, `SOCIAL_AUTH_MICROSOFT_GRAPH_SECRET` | `/api/1/auth/social/complete/microsoft-graph/` |
+| Azure AD (one tenant) | `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_KEY`, `_SECRET`, `_TENANT_ID` | `/api/1/auth/social/complete/azuread-tenant-oauth2/` |
+| Auth0 | `SOCIAL_AUTH_AUTH0_DOMAIN`, `SOCIAL_AUTH_AUTH0_KEY`, `SOCIAL_AUTH_AUTH0_SECRET`, optional `SOCIAL_AUTH_AUTH0_GROUPS_CLAIM` | `/api/1/auth/social/complete/auth0/` |
+| Generic OIDC | `SOCIAL_AUTH_OIDC_OIDC_ENDPOINT`, `SOCIAL_AUTH_OIDC_KEY`, `SOCIAL_AUTH_OIDC_SECRET`, optional `SOCIAL_AUTH_OIDC_NAME`, `SOCIAL_AUTH_OIDC_GROUPS_CLAIM` | `/api/1/auth/social/complete/oidc/` |
 
-The generic OIDC provider works with any OpenID Connect compliant identity provider, including:
-- **Authentik** - Self-hosted identity provider
-- **Authelia** - Self-hosted authentication server
-- **Keycloak** - Open source identity management
-- **Okta** - Enterprise identity platform
-- And any other OIDC-compliant provider
+Prefix each callback with your public origin, e.g. `https://tabby.example.com/api/1/auth/social/complete/github/`.
+Behind a reverse proxy the server builds that origin from `X-Forwarded-Proto` and `X-Forwarded-Host` (or `Host`),
+so the proxy must pass them. Provider-specific setup is in the
+[deployment guide](docs/DEPLOYMENT.md#oauth-provider-setup).
 
-Configuration:
-- `SOCIAL_AUTH_OIDC_OIDC_ENDPOINT`: The OIDC discovery endpoint (e.g., `https://authentik.example.com/application/o/<app-slug>/`)
-- `SOCIAL_AUTH_OIDC_KEY`: Client ID from your identity provider
-- `SOCIAL_AUTH_OIDC_SECRET`: Client secret from your identity provider
-- `SOCIAL_AUTH_OIDC_NAME` (optional): Custom button text (default: "SSO")
+Generic OIDC works with any OpenID Connect provider (Keycloak, Authentik, Authelia, Dex, Okta…).
+`SOCIAL_AUTH_OIDC_OIDC_ENDPOINT` is the issuer URL, the part before `/.well-known/openid-configuration`, and
+`SOCIAL_AUTH_OIDC_NAME` sets the button text (default `SSO`). Multi-factor authentication is up to the provider.
 
-Set the callback URL to: `https://your-domain/api/1/auth/social/complete/oidc/`
+# Administration
 
-**Note on MFA:** Multi-factor authentication is handled by your identity provider. Enable MFA in Authentik, Authelia, or your chosen provider to require 2FA for Tabby Web logins.
+Staff users get an admin zone at `/admin` (users, roles, duplicate accounts, gateways, versions, audit log). The
+same actions are available from the command line:
 
-### Azure AD Single-Tenant
+```
+tabby serve [--no-migrate]          run the server
+tabby migrate                       bring the schema up to date
+tabby add-version <v>               install a Tabby version from npm
+tabby remove-version <v>
+tabby user list | show | enable | disable | set-staff | set-pro | set-gateway | regenerate-token
+           | unlink | delete-config | delete | duplicates [--dry-run] | merge | email-index
+tabby gateway list | add | edit | enable | disable | rm
+tabby role list | add | edit | rm | rule add|rm | grant | revoke | explain
+tabby audit [--since 7d]
+```
 
-For organizations that want to restrict login to a specific Azure AD/Entra ID tenant (instead of allowing any Microsoft account), use the Azure AD single-tenant provider:
-
-- `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_KEY`: Application (client) ID from Azure portal
-- `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_SECRET`: Client secret
-- `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_TENANT_ID`: Directory (tenant) ID
-
-Set the callback URL to: `https://your-domain/api/1/auth/social/complete/azuread-tenant-oauth2/`
-
-When registering your app in Azure portal, select "Accounts in this organizational directory only" for supported account types.
-
-## Adding Tabby app versions
-
-* `docker-compose run tabby /manage.sh add_version 1.0.163`
-
-You can find the available version numbers [here](https://www.npmjs.com/package/tabby-web-container).
+`tabby <command> --help` lists the options. In Docker: `docker compose exec tabby tabby <command>`.
 
 # Development setup
 
-Put your environment vars (`DATABASE_URL`, etc.) in the `.env` file in the root of the repo.
-
-For the frontend:
+Requirements: Rust (stable, edition 2024) with the `wasm32-unknown-unknown` target,
+[cargo-leptos](https://github.com/leptos-rs/cargo-leptos) 0.3, and [Bun](https://bun.sh).
 
 ```shell
-cd frontend
-yarn
-yarn run build # or yarn run watch
+rustup target add wasm32-unknown-unknown
+cargo install --locked cargo-leptos@0.3.13
 ```
 
-For the backend:
+Put `DATABASE_URL=sqlite:///tabby.sqlite3` and `DEBUG=1` (or a `SECRET_KEY`) in `.env` at the repo root, then:
 
 ```shell
-cd backend
-poetry install
-./manage.py migrate # set up the database
-./manage.py add_version 1.0.156-nightly.2 # install an app distribution
-PORT=9000 poetry run gunicorn # optionally with --reload
+bun install --cwd bridge
+bun run --cwd bridge build          # or `watch`, in its own terminal
+cargo leptos watch                  # server, WASM and CSS with live reload
+cargo run -p tabby-server --bin tabby -- add-version 1.0.187-nightly.1
+```
+
+Checks, as CI runs them:
+
+```shell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+bun run --cwd bridge typecheck && bun test --cwd bridge
 ```
 
 # Security
 
-* When using Tabby Web for SSH/Telnet connectivity, your traffic will pass through a hosted gateway service. It's encrypted in transit (HTTPS) and the gateway servers authenticate themselves with a certificate before connections are made. However there's a non-zero risk of a MITM if a gateway service is compromised and the attacker gains access to the service's private key.
-* You can alleviate this risk by [hosting your own gateway service](https://github.com/Eugeny/tabby-connection-gateway), or your own copy of Tabby Web altogether.
+* SSH and Telnet traffic passes through a connection gateway. It's encrypted in transit, and Tabby Web verifies the
+  gateway's certificate and hostname before handing it a token. A compromised gateway can still read your traffic.
+* You can reduce that risk by [hosting your own gateway](https://github.com/Eugeny/tabby-connection-gateway), or
+  your own copy of Tabby Web altogether.

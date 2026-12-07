@@ -11,82 +11,109 @@ service the desktop app talks to. This checkout is a fork with three remotes:
 | `github` | `SilentSpud/tabby-web` on GitHub | The GitHub fork, used only to offer changes upstream |
 | `upstream` | `Eugeny/tabby-web` | The original project |
 
-Upstream is unmaintained but still merges fixes, so keep a change small enough to offer back unless it is fork-only.
+The fork replaces upstream's Django + Angular code with Rust (plan: `docs/MIGRATION_PLAN.md`), so most changes are
+fork-only now. A fix that also applies to upstream's Python or TypeScript is offered there separately, by hand.
 
 ## Repository layout
 
-Two halves that share nothing but the Dockerfile. Nothing but config, docs and the Compose files lives at the root.
+One Cargo workspace (edition 2024) builds the `tabby` binary and the UI's WebAssembly bundle. `backend/` and
+`frontend/` are the old Django and Angular code, kept until Phase 3 deletes them one release after cutover; don't
+change them except to fix the running Django version.
 
 | Path | What it is |
 | --- | --- |
-| `backend/` | Django 3.2 + Django REST Framework, managed by Poetry. Serves the API, the login flow, the built frontend (WhiteNoise) and the Tabby app distributions |
-| `backend/tabby/settings.py` | All configuration, read from the environment (`.env` at the repo root via `python-dotenv`) |
-| `backend/tabby/app/api/` | REST endpoints, one module per resource (`auth`, `config`, `user`, `gateway`, `app_version`) |
-| `backend/tabby/app/management/commands/add_version.py` | Downloads a `tabby-web-container` release from npm into `APP_DIST_STORAGE` |
-| `backend/tabby/app/migrations/` | Django migrations. Excluded from flake8 |
-| `frontend/` | Angular 12 app built with webpack and Yarn 1. `src/app` is the main UI, `src/login` the login page, `src/common` services both share. Templates are Pug (`*.component.pug`) |
-| `frontend/src/server.ts`, `index.server.ts` | Angular Universal SSR build (`build:server`) |
-| `docs/DEPLOYMENT.md` | The deployment guide: Compose, reverse proxies, OAuth setup, troubleshooting |
-| `Dockerfile` | Multi-stage: frontend build → backend build (collects static, bundles one Tabby version) → runtime image |
+| `crates/core/` | Domain logic with no web dependencies: `config.rs` (environment), `entities/`, services (`users`, `configs`, `versions`, `storage`, `gateways`, `sponsors`, `roles`, `admin/`, `audit`), `oauth/` (providers, pipeline, duplicate-account rules) |
+| `crates/migration/` | sea-orm migrations, `mNNNN_*.rs`, registered in `lib.rs`; raw per-dialect SQL in `src/sql/` |
+| `crates/server/` | The `tabby` binary: axum router, REST API (`src/api/`, one module per resource), sessions, CSRF, auth, static pages, and the clap CLI (`src/cli/`) |
+| `crates/server/tests/` | Integration tests against wiremock providers and gateways; `fixtures/` holds the Phase 0 contract and bug fixtures, `contract/` the Docker harness that captured them |
+| `crates/app/` | Leptos UI (`tabby-app`): SSR with the `ssr` feature, the browser bundle with `hydrate`; server functions under `/_sf/` |
+| `bridge/` | TypeScript bridge between the page and the Tabby app in the terminal iframe, built with Bun into `public/bridge/` (git-ignored) |
+| `style/tabby.css` | The UI's stylesheet, bundled by cargo-leptos |
+| `public/` | Static assets copied into the site root: fonts, icons, `terminal.html`, `demo.html` |
+| `docs/` | `DEPLOYMENT.md` (deployment and upgrade guide), `RELEASE_NOTES.md`, `MIGRATION_PLAN.md` |
+| `Dockerfile` | Bun bridge → cargo-leptos site → cross-compiled `tabby` → `add-version` bundle → Debian slim runtime |
 
 `backend/node_modules/.yarn-integrity` and `backend/yarn.lock` are stray tracked files from upstream. Leave them
 alone rather than deleting them in an unrelated change.
 
 ## Commands
 
-| Command | Where | Purpose |
-| --- | --- | --- |
-| `yarn` | `frontend/` | Install frontend dependencies |
-| `yarn run build` / `yarn run watch` | `frontend/` | Build to `frontend/build`, which the backend serves |
-| `yarn run lint` | `frontend/` | ESLint over `src` (`plugin:@typescript-eslint/all`, no semicolons, 2-space indent) |
-| `poetry install` | `backend/` | Install backend dependencies |
-| `poetry run ./manage.py migrate` | `backend/` | Set up the database |
-| `poetry run ./manage.py add_version <version>` | `backend/` | Install a Tabby app distribution |
-| `PORT=9000 poetry run gunicorn --reload` | `backend/` | Run the backend |
-| `poetry run flake8 .` | `backend/` | Lint the backend |
-| `docker compose up -d` | root | Full stack with MariaDB on port 9090 |
+| Command | Purpose |
+| --- | --- |
+| `bun install --cwd bridge` then `bun run --cwd bridge build` (or `watch`) | Build the bridge into `public/bridge/`; needed before any cargo-leptos build |
+| `cargo leptos watch` | Server, WASM and CSS with live reload on 127.0.0.1:3000 |
+| `cargo leptos build --release` | Release site in `target/site/` plus the server binary |
+| `cargo run -p tabby-server --bin tabby -- serve` | Run the server alone (migrates first) |
+| `cargo run -p tabby-server --bin tabby -- add-version <version>` | Install a Tabby app distribution into `APP_DIST_STORAGE` |
+| `cargo run -p tabby-server --bin tabby -- --help` | `migrate`, `user`, `gateway`, `role`, `audit`, `remove-version` |
+| `cargo fmt --all` | Format (`rustfmt.toml`: 120 columns) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Lint; also `-p tabby-app --no-default-features --features ssr`, and `--features hydrate --lib --target wasm32-unknown-unknown` |
+| `cargo test --workspace` | Unit and integration tests on SQLite; `TABBY_TEST_ROLES_DATABASES=<url>,<url>` adds MariaDB/Postgres |
+| `bun run --cwd bridge typecheck`, `bun test --cwd bridge` | Bridge checks |
+| `docker compose up -d` | Full stack with MariaDB on port 9090 (needs `SECRET_KEY` in `.env`) |
 
-CI (`.github/workflows/lint.yml`) runs only the two linters; both must pass before every commit. There is no test
-suite. When a change can't be checked beyond lint, say what was and wasn't run - don't claim a login flow works
-unless it was exercised against a real or local provider.
+Local settings go in `.env` at the repo root (`dotenvy`); `DATABASE_URL=sqlite:///tabby.sqlite3` and `DEBUG=1` are
+enough for development.
 
-## Old toolchain, pinned on purpose
+## CI
 
-The Docker image builds on `node:12-alpine` and `python:3.7-alpine`; CI lints on Node 14; `pyproject.toml` allows
-Python `^3.7`. The README asks for newer versions for local work, but the image is what ships. Code must still run
-on Python 3.7 (no `match`, no `X | Y` type unions, no `dict | dict`) and build under Angular 12 / TypeScript 4.x.
-Bumping a runtime or a major dependency is its own change on a `deps/` branch, never a side effect of a feature.
+`.github/workflows/ci.yml` runs `cargo fmt --check`, the three clippy runs, `cargo test` on SQLite and again against
+MariaDB and Postgres service containers (after `tabby migrate` twice), the bridge typecheck/build/test, and a
+release `cargo leptos build`. The old Django and Angular lints run there too until Phase 3. All of it must pass
+before every commit; run at least fmt, clippy and the tests locally. `codeql-analysis.yml` scans Rust and
+JavaScript/TypeScript, `docker.yml` builds the amd64 + arm64 image. Validate workflow edits with `actionlint`.
+
+When a change can't be checked beyond lint and tests, say what was and wasn't run. Providers are tested against
+mocks only: don't claim a login flow works unless it was exercised against a real or local provider.
+
+## Toolchain
+
+Rust stable (no `rust-toolchain.toml`; the image pins `RUST_VERSION`), cargo-leptos 0.3.13, Bun 1.x, wasm-opt from
+binaryen. `Cargo.lock` holds the exact versions. Leptos breaks APIs between minor releases, so the `leptos*` crates,
+`wasm-bindgen` and cargo-leptos move together. Bumping a toolchain or a major dependency is its own change on a
+`deps/` branch, never a side effect of a feature.
 
 ## Configuration
 
-Settings come from environment variables, listed once in the `for key in [...]` loop in `settings.py` and assigned
-with `globals()`. A new variable goes in that list, then in the README's environment section, the commented
+Settings come from the environment, read once in `Settings::from_env` (`crates/core/src/config.rs`) and passed down;
+nothing else calls `std::env::var`. A new variable goes there, then in the README's environment table, the commented
 examples in `docker-compose.yml`, and `docs/DEPLOYMENT.md` where it concerns deployment - in the same commit.
-Never commit a real secret, `.env`, or an `app-dist/` download.
+Booleans go through `parse_bool`. A variable that stops doing anything goes into `ignored` so startup warns about
+it. Never commit a real secret, `.env`, or an `app-dist/` download.
 
 ### Adding an auth provider
 
-Login buttons are built from what is configured, so a provider has four places to touch:
+Login buttons are built from what is configured, so a provider has five places to touch:
 
-1. Its `social_core` backend in `AUTHENTICATION_BACKENDS` (`settings.py`).
-2. Its variables in the environment loop, plus any scope or extra-data setting beside the others.
-3. An entry in `PROVIDER_CONFIG` (`backend/tabby/app/api/auth.py`), keyed by the backend's `name`. If it needs more
-   than `_KEY` and `_SECRET` to work, add that check to `is_provider_configured`.
-4. The README's provider table and callback URL (`/api/1/auth/social/complete/<backend name>/`), the
+1. A `Backend` variant in `crates/core/src/oauth/mod.rs`, added to `BACKENDS` (button order), `name()` (the URL
+   segment and `provider` column, which never changes once shipped), `prefix()`, `button()`, and to
+   `is_configured` if it needs more than `_KEY` and `_SECRET`.
+2. Its variables in `SOCIAL_KEYS` (`crates/core/src/config.rs`).
+3. Its endpoints, scope, PKCE and nonce in `start`, and its user mapping in `finish`
+   (`crates/core/src/oauth/providers.rs`): the immutable subject id as `uid`, the email only with the provider's
+   verified flag, `extra_data`, and groups if roles should see them.
+4. Tests in `crates/server/tests/oauth.rs` against wiremock: new user, returning user, verified-email match, and an
+   unverified email that must not match.
+5. The README's provider table and callback URL (`/api/1/auth/social/complete/<backend name>/`), the
    `docker-compose.yml` comments and the OAuth section of `docs/DEPLOYMENT.md`.
 
 ## Database
 
-Change a model, then run `poetry run ./manage.py makemigrations` and commit the generated file. Never edit a
-migration that has already been committed. MariaDB/MySQL is the default deployment and SQLite the common dev setup;
-avoid anything only one of them supports.
+The Rust server owns the Django schema (`app_user`, `app_config`, `app_gateway`, `social_auth_usersocialauth`) and
+adds its own `tabby_*` tables. Change the schema with a new `crates/migration/src/mNNNN_*.rs`, registered in
+`lib.rs`. Never edit a migration that has already been committed. Until Phase 3 deletes `backend/`, migrations only
+add, so the Django image can still run on the same database for rollback. MariaDB/MySQL is the default deployment,
+SQLite the common dev setup, and Postgres fully supported: write SQL all three accept, or one file per dialect in
+`src/sql/`, and run the tests against all three when a migration or query changes.
 
 ## Security
 
 The backend issues sync tokens to the desktop app and signs connection-gateway credentials
-(`CONNECTION_GATEWAY_AUTH_*`). Don't log tokens, secrets or config contents, and don't widen
-`CORS_ALLOWED_ORIGINS`, `ALLOWED_HOSTS` or `SOCIAL_AUTH_ALLOWED_REDIRECT_HOSTS` without saying why in the commit body.
-A user may only ever read or write their own configs: check ownership in every queryset an endpoint touches.
+(`CONNECTION_GATEWAY_AUTH_*`). Don't log tokens, secrets or config contents (`?auth_token=` is redacted from request
+logs; keep it that way), and don't widen CORS origins, the trusted CSRF origins or the hosts a login's `next` may
+point at without saying why in the commit body. A user may only ever read or write their own configs: check
+ownership in every query an endpoint touches. Admin server functions take session auth only, never a sync token,
+and every admin mutation writes its audit row in the same transaction.
 
 ## Branches
 

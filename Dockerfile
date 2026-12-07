@@ -1,73 +1,102 @@
 # syntax=docker/dockerfile:1
-FROM node:12-alpine AS frontend-build
-WORKDIR /app
-COPY frontend/package.json frontend/yarn.lock ./
-RUN yarn install --frozen-lockfile --network-timeout 1000000
-COPY frontend/webpack* frontend/tsconfig.json ./
-COPY frontend/assets assets
-COPY frontend/src src
-COPY frontend/theme theme
-RUN yarn run build
-RUN yarn run build:server
+# Everything but the bundle step runs on the build host: the site is arch-independent and the server
+# cross-compiles, so an arm64 image never compiles under QEMU.
+ARG RUST_VERSION=1.100
+ARG DEBIAN_RELEASE=trixie
 
-FROM node:12-alpine AS frontend
-WORKDIR /app
-COPY --from=frontend-build /app/build build
-COPY --from=frontend-build /app/build-server build-server
-COPY frontend/package.json .
-
-CMD ["npm", "start"]
+FROM --platform=$BUILDPLATFORM oven/bun:1 AS bridge
+WORKDIR /src/bridge
+COPY bridge/package.json bridge/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY bridge/ ./
+RUN mkdir -p ../public/bridge && bun run build
 
 # ----
 
-FROM python:3.7-alpine AS build-backend
-ARG EXTRA_DEPS
+FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-slim-${DEBIAN_RELEASE} AS chef
+ARG CARGO_LEPTOS_VERSION=0.3.13
+ARG BINARYEN_VERSION=123
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -L --proto '=https' --tlsv1.2 -sSf \
+        https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash \
+    && cargo binstall --no-confirm --locked cargo-chef "cargo-leptos@${CARGO_LEPTOS_VERSION}" \
+    && rustup target add wasm32-unknown-unknown
+# cargo-leptos takes wasm-opt from PATH before downloading its own
+RUN arch="$(uname -m)" \
+    && curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-${arch}-linux.tar.gz" \
+        | tar -xz -C /opt \
+    && ln -s "/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt
+# leptos_config reads it at compile time
+ENV LEPTOS_OUTPUT_NAME=tabby-web
+WORKDIR /src
 
-RUN apk add build-base musl-dev libffi-dev openssl-dev mariadb-dev bash curl
-
-WORKDIR /app
-
-# Rust (for python-cryptography)
-RUN curl https://sh.rustup.rs -sSf | bash -s -- -y
-ENV PATH /root/.cargo/bin:$PATH
-
-RUN pip install -U setuptools cryptography==37.0.4 poetry==1.1.7
-COPY backend/pyproject.toml backend/poetry.lock ./
-RUN poetry config virtualenvs.path /venv
-RUN poetry install --no-dev --no-ansi --no-interaction
-RUN poetry run pip install -U setuptools psycopg2-binary python-jose[cryptography] $EXTRA_DEPS
-
-COPY backend/manage.py backend/gunicorn.conf.py ./
-COPY backend/tabby tabby
-COPY --from=frontend /app/build /frontend
-
-ARG BUNDLED_TABBY=1.0.187-nightly.1
-
-RUN FRONTEND_BUILD_DIR=/frontend /venv/*/bin/python ./manage.py collectstatic --noinput
-RUN APP_DIST_STORAGE=file:///app-dist /venv/*/bin/python ./manage.py add_version ${BUNDLED_TABBY}
+FROM chef AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
 
 # ----
 
-FROM python:3.7-alpine AS backend
+FROM chef AS site
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --profile wasm-release --target wasm32-unknown-unknown --target-dir target/front \
+        -p tabby-app --no-default-features --features hydrate --recipe-path recipe.json
+COPY . .
+COPY --from=bridge /src/public/bridge public/bridge
+RUN cargo leptos build --release --frontend-only --cargo-locked \
+    && test -d target/site/pkg
 
-ENV APP_DIST_STORAGE file:///app-dist
-ENV DOCKERIZE_VERSION v0.6.1
-ENV DOCKERIZE_ARCH amd64
-ARG TARGETPLATFORM
-RUN if [ "$TARGETPLATFORM" = "linux/arm64" ]; \
-    then export DOCKERIZE_ARCH=armhf; \
-    else export DOCKERIZE_ARCH=amd64; \
+# ----
+
+FROM chef AS server
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) triple=x86_64-unknown-linux-gnu; gcc=gcc-x86-64-linux-gnu; libc=libc6-dev-amd64-cross ;; \
+        arm64) triple=aarch64-unknown-linux-gnu; gcc=gcc-aarch64-linux-gnu; libc=libc6-dev-arm64-cross ;; \
+        *) echo "unsupported TARGETARCH $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && echo "$triple" > /triple \
+    && rustup target add "$triple" \
+    && if [ "$(rustc -vV | sed -n 's/^host: //p')" != "$triple" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends "$gcc" "$libc" && rm -rf /var/lib/apt/lists/*; \
     fi
-RUN wget https://github.com/jwilder/dockerize/releases/download/$DOCKERIZE_VERSION/dockerize-linux-$DOCKERIZE_ARCH-$DOCKERIZE_VERSION.tar.gz \
-    && tar -C /usr/local/bin -xzvf dockerize-linux-$DOCKERIZE_ARCH-$DOCKERIZE_VERSION.tar.gz \
-    && rm dockerize-linux-$DOCKERIZE_ARCH-$DOCKERIZE_VERSION.tar.gz
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
+    CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --release --locked --target "$(cat /triple)" -p tabby-server --recipe-path recipe.json
+COPY . .
+RUN cargo build --release --locked --target "$(cat /triple)" -p tabby-server --bin tabby \
+    && cp "target/$(cat /triple)/release/tabby" /tabby
 
-RUN apk add mariadb-connector-c gcc
+# ----
 
-COPY --from=build-backend /app /app
-COPY --from=build-backend /app-dist /app-dist
-COPY --from=build-backend /venv /venv
+FROM debian:${DEBIAN_RELEASE}-slim AS base
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=server /tabby /usr/local/bin/tabby
 
-COPY backend/start.sh backend/manage.sh /
-RUN chmod +x /start.sh /manage.sh
-CMD ["/start.sh"]
+# The only step that runs on the target platform; it just downloads npm packages
+FROM base AS bundle
+ARG BUNDLED_TABBY=1.0.187-nightly.1
+RUN DATABASE_URL=sqlite:// SECRET_KEY=bundle APP_DIST_STORAGE=file:///app-dist tabby add-version "${BUNDLED_TABBY}"
+
+FROM base
+WORKDIR /app
+COPY --from=site /src/target/site /app/site
+COPY --from=bundle /app-dist /app-dist
+ENV PORT=80 \
+    APP_DIST_STORAGE=file:///app-dist \
+    FRONTEND_BUILD_DIR=/app/site \
+    LEPTOS_OUTPUT_NAME=tabby-web \
+    LEPTOS_SITE_ROOT=/app/site \
+    LEPTOS_SITE_PKG_DIR=pkg \
+    LEPTOS_SITE_ADDR=0.0.0.0:80 \
+    LEPTOS_ENV=PROD
+EXPOSE 80
+# The server shuts down gracefully on SIGINT only
+STOPSIGNAL SIGINT
+CMD ["tabby", "serve"]

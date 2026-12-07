@@ -1,6 +1,6 @@
 # Tabby Web Deployment Guide
 
-This guide covers deploying Tabby Web in production environments.
+This guide covers deploying Tabby Web in production, and upgrading an instance that runs the old Django version.
 
 ## Table of Contents
 
@@ -9,92 +9,89 @@ This guide covers deploying Tabby Web in production environments.
 - [Docker Compose Deployment](#docker-compose-deployment)
 - [Reverse Proxy Configuration](#reverse-proxy-configuration)
 - [OAuth Provider Setup](#oauth-provider-setup)
+- [Administrators](#administrators)
+- [Roles and Connection Limits](#roles-and-connection-limits)
 - [Adding Tabby Versions](#adding-tabby-versions)
 - [Connection Gateway](#connection-gateway)
+- [Upgrading from the Django Version](#upgrading-from-the-django-version)
 - [Troubleshooting](#troubleshooting)
 
 ## Quick Start
 
 ```bash
-# Clone the repository
-git clone https://github.com/Eugeny/tabby-web.git
+git clone https://git.silentspud.com/silentspud/tabby-web.git
 cd tabby-web
 
-# Configure OAuth (at minimum, one provider)
-export SOCIAL_AUTH_GITHUB_KEY=your_github_client_id
-export SOCIAL_AUTH_GITHUB_SECRET=your_github_client_secret
+cat > .env <<EOF
+SECRET_KEY=$(openssl rand -hex 32)
+SOCIAL_AUTH_GITHUB_KEY=your_github_client_id
+SOCIAL_AUTH_GITHUB_SECRET=your_github_client_secret
+EOF
 
-# Build and start
-export DOCKER_BUILDKIT=1
-docker-compose up -d
-
-# Add a Tabby version
-docker-compose exec tabby /manage.sh add_version 1.0.208
+docker compose up -d --build
+curl http://localhost:9090/api/1/auth/providers   # lists GitHub
 
 # Access at http://localhost:9090
 ```
+
+Compose reads `.env` for `${...}` substitutions. Variables the container needs must also be listed under
+`environment:` in `docker-compose.yml` (as `- SOCIAL_AUTH_GITHUB_KEY=${SOCIAL_AUTH_GITHUB_KEY}`), or passed with
+`env_file: .env`.
 
 ## Prerequisites
 
 ### System Requirements
 
-| Resource | Minimum | Recommended |
-|----------|---------|-------------|
-| CPU | 2 cores | 2+ cores |
-| RAM | 2GB (4GB for building) | 2GB |
-| Disk | 5GB | 10GB |
+| Resource | Run | Build the image |
+|----------|-----|-----------------|
+| CPU | 1 core | 2+ cores |
+| RAM | 256 MB | 4 GB (Rust release build with LTO) |
+| Disk | 500 MB + Tabby versions (~100 MB each) | 10 GB of build cache |
+
+Building is the expensive part. On a small host, use the published image (`docker-compose.prebuilt.yml`) or build
+elsewhere and push to a registry.
 
 ### Software Requirements
 
-- Docker 20.10+ with Docker Compose
-- Docker BuildKit enabled (`export DOCKER_BUILDKIT=1`)
+- Docker 23+ with Compose v2 (BuildKit is the default)
 
 ### OAuth Credentials
 
-You need OAuth credentials from at least one provider:
-- **GitHub**: Create an OAuth App at https://github.com/settings/developers
-- **GitLab**: Create an Application at https://gitlab.com/-/profile/applications
-- **Google**: Create OAuth credentials at https://console.cloud.google.com/apis/credentials
-- **Microsoft**: Register an app at https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps
+You need OAuth credentials from at least one provider; see [OAuth Provider Setup](#oauth-provider-setup).
 
 ## Docker Compose Deployment
 
-### 1. Create Environment File
-
-Create a `.env` file in the project root:
+### 1. Create the environment file
 
 ```env
-# Database (included MariaDB uses these defaults)
-DATABASE_URL=mysql://root:123@db/tabby
-
-# OAuth Provider (configure at least one)
+SECRET_KEY=<openssl rand -hex 32>
+DB_PASSWORD=<a strong password>
 SOCIAL_AUTH_GITHUB_KEY=your_client_id
 SOCIAL_AUTH_GITHUB_SECRET=your_client_secret
-
-# Optional: Custom app distribution storage
-# APP_DIST_STORAGE=s3://bucket-name/path
 ```
 
-### 2. Configure docker-compose.yml
+`SECRET_KEY` signs sessions and CSRF tokens. The server refuses to start without one unless `DEBUG` is on. If you
+are upgrading, `DJANGO_SECRET_KEY` is still read, but logins don't carry over either way (see
+[Upgrading](#upgrading-from-the-django-version)).
 
-For production, update the `docker-compose.yml`:
+### 2. Configure docker-compose.yml
 
 ```yaml
 services:
   tabby:
-    build: .
+    build: .                     # or image: ghcr.io/silentspud/tabby-web:latest
     restart: always
     depends_on:
       - db
     ports:
-      - "127.0.0.1:9090:80"  # Bind to localhost only (use reverse proxy)
+      - "127.0.0.1:9090:80"      # only the reverse proxy reaches it
     environment:
       - DATABASE_URL=mysql://root:${DB_PASSWORD}@db/tabby
-      - DEBUG=False
+      - SECRET_KEY=${SECRET_KEY}
       - SOCIAL_AUTH_GITHUB_KEY=${SOCIAL_AUTH_GITHUB_KEY}
       - SOCIAL_AUTH_GITHUB_SECRET=${SOCIAL_AUTH_GITHUB_SECRET}
     volumes:
-      - app-dist:/app/app-dist  # Persist app distributions
+      - app-dist:/app-dist       # keeps versions added with `tabby add-version`
 
   db:
     image: mariadb:10.7.1
@@ -103,34 +100,36 @@ services:
       MARIADB_DATABASE: tabby
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
     volumes:
-      - db-data:/var/lib/mysql  # Persist database
+      - db-data:/var/lib/mysql
 
 volumes:
   app-dist:
   db-data:
 ```
 
-### 3. Build and Start
+A fresh `app-dist` volume starts with the copy of the bundled Tabby version that the image carries. The server
+waits up to 60 s for the database, so no wait script is needed, and it applies pending migrations at startup
+(`tabby serve --no-migrate` skips that; run `tabby migrate` yourself then).
+
+Postgres (`postgres://user:pass@host/db`) and SQLite (`sqlite:////data/tabby.sqlite3` on a volume) work as well as
+MariaDB/MySQL.
+
+### 3. Start and verify
 
 ```bash
-export DOCKER_BUILDKIT=1
-docker-compose up -d --build
-```
-
-### 4. Verify Deployment
-
-```bash
-# Check container status
-docker-compose ps
-
-# Check logs
-docker-compose logs -f tabby
-
-# Test the application
+docker compose up -d --build
+docker compose ps
+docker compose logs -f tabby
 curl http://localhost:9090/api/1/auth/providers
 ```
 
+The log shows the migrations, the roles seeded on first start, any ignored variables, and
+`listening on http://0.0.0.0:80`.
+
 ## Reverse Proxy Configuration
+
+The server builds OAuth callback URLs from `X-Forwarded-Proto` and `X-Forwarded-Host` (falling back to `Host`), so
+the proxy must send them. Secure cookies follow `FRONTEND_URL`'s scheme in split deployments.
 
 ### Nginx
 
@@ -145,11 +144,11 @@ server {
     location / {
         proxy_pass http://127.0.0.1:9090;
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # WebSocket support (for terminal)
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -177,6 +176,8 @@ http:
           - url: http://tabby:80
 ```
 
+Traefik sends the forwarded headers by default.
+
 ### Caddy
 
 ```caddyfile
@@ -185,116 +186,300 @@ tabby.example.com {
 }
 ```
 
+Caddy sends the forwarded headers by default.
+
+### Split deployments
+
+Running the UI and the API on different hosts is still supported for API clients: set `FRONTEND_URL` (where `/`
+redirects and where logins land), `BACKEND_URL`, and if needed `CORS_EXTRA_URL` and `SESSION_COOKIE_DOMAIN`. The UI
+itself is always served by the `tabby` binary now. A login's `next` may only point at this host, `FRONTEND_URL` or
+`BACKEND_URL`; anything else falls back to the default.
+
+`https://tabby.sh` can no longer frame the instance or call its API unless `ALLOW_TABBY_SH_EMBED=1`.
+
 ## OAuth Provider Setup
+
+Callback URLs are `https://<your host>/api/1/auth/social/complete/<backend>/`, trailing slash included. The table in
+the [README](../README.md#authentication-providers) lists every provider's variables.
 
 ### GitHub
 
-1. Go to https://github.com/settings/developers
-2. Click "New OAuth App"
-3. Set Authorization callback URL to: `https://tabby.example.com/complete/github/`
-4. Copy Client ID and Client Secret
+1. Go to https://github.com/settings/developers and create an OAuth App
+2. Authorization callback URL: `https://tabby.example.com/api/1/auth/social/complete/github/`
+3. Set `SOCIAL_AUTH_GITHUB_KEY` and `SOCIAL_AUTH_GITHUB_SECRET`
 
-```env
-SOCIAL_AUTH_GITHUB_KEY=your_client_id
-SOCIAL_AUTH_GITHUB_SECRET=your_client_secret
-```
+The login asks for `read:user` and `user:email`; email addresses are read from `/user/emails`, and only a verified
+primary address is used to match an existing account.
+
+### GitLab
+
+1. Create an application at https://gitlab.com/-/profile/applications (or your own instance) with the `read_user`
+   scope
+2. Redirect URI: `https://tabby.example.com/api/1/auth/social/complete/gitlab/`
+3. Set `SOCIAL_AUTH_GITLAB_KEY`, `SOCIAL_AUTH_GITLAB_SECRET`, and `SOCIAL_AUTH_GITLAB_API_URL` for a self-hosted
+   GitLab
 
 ### Google
 
-1. Go to https://console.cloud.google.com/apis/credentials
-2. Create OAuth 2.0 Client ID
-3. Add authorized redirect URI: `https://tabby.example.com/complete/google-oauth2/`
+1. Create an OAuth 2.0 Client ID at https://console.cloud.google.com/apis/credentials
+2. Authorized redirect URI: `https://tabby.example.com/api/1/auth/social/complete/google-oauth2/`
+3. Set `SOCIAL_AUTH_GOOGLE_OAUTH2_KEY` and `SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET`
 
-```env
-SOCIAL_AUTH_GOOGLE_OAUTH2_KEY=your_client_id
-SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET=your_client_secret
+Google accounts are now keyed by their `sub` instead of the email address. Existing rows are rewritten at each
+user's first login, so nobody gets a second account.
+
+### Microsoft (any account)
+
+1. Register an app at https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps, supported account types "any
+   organizational directory and personal Microsoft accounts"
+2. Redirect URI (Web): `https://tabby.example.com/api/1/auth/social/complete/microsoft-graph/`
+3. Set `SOCIAL_AUTH_MICROSOFT_GRAPH_KEY` and `SOCIAL_AUTH_MICROSOFT_GRAPH_SECRET`
+
+### Azure AD (single tenant)
+
+1. Register an app, supported account types "Accounts in this organizational directory only"
+2. Redirect URI (Web): `https://tabby.example.com/api/1/auth/social/complete/azuread-tenant-oauth2/`
+3. Create a client secret, and note the Directory (tenant) ID from the Overview page
+4. Set `SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_KEY`, `_SECRET` and `_TENANT_ID`
+
+The login uses the tenant's v1 endpoints, as the Django version did, but asks for a Microsoft Graph token instead
+of the retired Azure AD Graph. For group-based roles, add a `groups` claim to the ID token under Token
+configuration.
+
+### Auth0
+
+1. Create a Regular Web Application
+2. Allowed Callback URL: `https://tabby.example.com/api/1/auth/social/complete/auth0/`
+3. Set `SOCIAL_AUTH_AUTH0_DOMAIN` (`your-tenant.auth0.com`), `SOCIAL_AUTH_AUTH0_KEY` and `SOCIAL_AUTH_AUTH0_SECRET`
+4. For group-based roles, add the groups to the ID token with an Action under a namespaced claim and set
+   `SOCIAL_AUTH_AUTH0_GROUPS_CLAIM` to that claim's name
+
+### Generic OpenID Connect
+
+Works with Keycloak, Authentik, Authelia, Dex, Okta and any other OIDC provider that publishes discovery metadata.
+
+1. Create a confidential client with the authorization code flow
+2. Redirect URI: `https://tabby.example.com/api/1/auth/social/complete/oidc/`
+3. Set `SOCIAL_AUTH_OIDC_OIDC_ENDPOINT` to the issuer (the URL before `/.well-known/openid-configuration`, e.g.
+   `https://sso.example.com/realms/main` for Keycloak or `https://authentik.example.com/application/o/tabby/`),
+   plus `SOCIAL_AUTH_OIDC_KEY` and `SOCIAL_AUTH_OIDC_SECRET`
+4. Optional: `SOCIAL_AUTH_OIDC_NAME` for the button text, `SOCIAL_AUTH_OIDC_GROUPS_CLAIM` if groups aren't in
+   `groups`
+
+Generic OIDC never worked on the Django version, so there are no old accounts to match.
+
+### Accounts and email addresses
+
+A provider login that matches no linked account is attached to an existing user only when the provider says the
+email address is verified, and only when exactly one user has it. Otherwise the login shows "contact your
+administrator" instead of guessing; an administrator can then link or merge the accounts.
+
+## Administrators
+
+The Django admin is gone. Staff users get the admin zone at `/admin`; everything is also available from the CLI:
+
+```bash
+docker compose exec tabby tabby user set-staff <username> true --superuser   # the first administrator
+docker compose exec tabby tabby user list --q alice
+docker compose exec tabby tabby audit --since 7d
 ```
 
-### Azure AD (Single Tenant)
+Existing `is_staff` and `is_superuser` flags carry over. Only a superuser can change staff flags or roles. Admin
+actions accept a browser session only, never a sync token, and every change writes an audit entry.
 
-For organization-only access:
+## Roles and Connection Limits
 
-1. Go to https://portal.azure.com
-2. Register a new application
-3. Add redirect URI: `https://tabby.example.com/complete/azuread-tenant-oauth2/`
-4. Create a client secret
-5. Note your Tenant ID from the Overview page
+The number of simultaneous connections a user may open now comes from roles. A user holds the default role, every
+role whose rules match them, and roles granted by hand; the most generous limit wins.
 
-```env
-SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_KEY=your_client_id
-SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_SECRET=your_client_secret
-SOCIAL_AUTH_AZUREAD_TENANT_OAUTH2_TENANT_ID=your_tenant_id
+On first start, when no roles exist, the server seeds them from the environment so nothing changes:
+
+- With `GITHUB_ELIGIBLE_SPONSORSHIPS` set: "Everyone" (3 connections, the default) and "Sponsor" (unlimited, for a
+  sponsorship of one of those accounts at `GITHUB_SPONSORS_MIN_PAYMENT` USD a month or more). Each sponsorship's
+  own tier price counts, not the user's total across all sponsorships.
+- Otherwise: "Everyone", unlimited.
+- An "Unlimited" role, granted to every user with `force_pro` set.
+
+After that the two variables are ignored (the log says so), and roles are managed in the admin zone or with
+`tabby role`:
+
+```bash
+tabby role list
+tabby role add Power --max-connections 20 --upgrade-text "Ask IT to add you to tabby-power-users"
+tabby role rule add Power oidc-group --provider oidc --group tabby-power-users
+tabby role rule add Sponsor github-sponsor --accounts youraccount --min 5
+tabby role grant alice Power
+tabby role explain alice          # roles, why, and the effective limit
 ```
+
+Rule kinds: `github-sponsor`, `oidc-group`, `staff`, `logged-in`. The limit is enforced in the browser, as before.
+
+### Groups from LDAP
+
+Tabby Web doesn't talk to LDAP. Put an OIDC provider in front of the directory and let it put the groups in the ID
+token:
+
+- **Keycloak:** add an LDAP user federation with a group mapper, then a "Group Membership" mapper on the client
+  (claim name `groups`, full group path off).
+- **Authentik:** add an LDAP source with group sync; the default `profile` scope mapping already includes `groups`.
+
+Groups are read at each login, so a change in the directory takes effect at the user's next login.
 
 ## Adding Tabby Versions
 
-After deployment, add Tabby app versions:
-
 ```bash
-# Add a specific version
-docker-compose exec tabby /manage.sh add_version 1.0.208
-
-# Check available versions at:
-# https://www.npmjs.com/package/tabby-web-container
+docker compose exec tabby tabby add-version 1.0.208
+docker compose exec tabby tabby remove-version 1.0.187-nightly.1
 ```
+
+Available versions: https://www.npmjs.com/package/tabby-web-container. Staff can also install versions from the
+admin zone. With `APP_DIST_STORAGE` on S3 or GCS, credentials come from the usual environment variables of those
+services.
 
 ## Connection Gateway
 
-For SSH and Telnet connections, you need the [tabby-connection-gateway](https://github.com/Eugeny/tabby-connection-gateway).
+For SSH and Telnet you need a [tabby-connection-gateway](https://github.com/Eugeny/tabby-connection-gateway).
+Users can enter their own gateway in Settings, or an administrator registers shared ones:
 
-### Option 1: Use Hosted Gateway
+```bash
+tabby gateway add gw.example.com --port 1234 --admin-port 1235
+tabby gateway list
+```
 
-After logging in, the default gateway is already configured. No additional setup needed.
+### Gateway TLS
 
-### Option 2: Self-Hosted Gateway
+Tabby Web connects to a gateway's admin port to get a token for each user. That connection is now verified:
+the gateway's certificate must chain to `CONNECTION_GATEWAY_AUTH_CA` if set, or to the system roots otherwise, and
+must match the gateway's hostname. The Django version checked neither, so anyone on the path could pose as a
+gateway and collect tokens.
 
-1. Deploy the gateway: https://github.com/Eugeny/tabby-connection-gateway
-2. In Tabby Web settings, enter your gateway address and auth token
+- Gateway certificate from a public CA: nothing to do.
+- Self-signed or private CA: mount the CA file and set `CONNECTION_GATEWAY_AUTH_CA=/certs/ca.pem`. Make sure the
+  certificate's names include the host you registered.
+- Client certificate auth: `CONNECTION_GATEWAY_AUTH_CERTIFICATE` and `CONNECTION_GATEWAY_AUTH_KEY`, as before.
+- To keep an old setup working while you fix its certificates: `CONNECTION_GATEWAY_TLS_INSECURE=1`. The server
+  logs a warning at every start.
+
+All three files must exist when the server starts. A gateway that doesn't answer within 5 s is skipped and the next
+one is tried.
+
+## Upgrading from the Django Version
+
+The Rust server uses the same database, tables and rows. Plan for a short downtime.
+
+### What users notice
+
+- **Everyone is logged out once.** Django sessions can't be read by the new server. Sync tokens are not affected,
+  so desktop apps keep syncing.
+- Sync tokens can no longer be edited, only regenerated.
+- See the [release notes](RELEASE_NOTES.md) for the full list.
+
+### Before the upgrade
+
+1. **Back up the database.**
+2. Check the environment:
+   - Set `SECRET_KEY` (or keep `DJANGO_SECRET_KEY`).
+   - `DEBUG=False` used to turn debug **on**. It is now off; only `1`, `true`, `yes` or `on` enable it.
+   - Remove `DOCKERIZE_ARGS`, `GA_ID` and `GA_DOMAIN` (they're ignored with a warning).
+   - If gateways use self-signed certificates, set `CONNECTION_GATEWAY_AUTH_CA` or
+     `CONNECTION_GATEWAY_TLS_INSECURE=1` (see [Gateway TLS](#gateway-tls)).
+   - If something relied on `https://tabby.sh` embedding the instance, set `ALLOW_TABBY_SH_EMBED=1`.
+   - `GITHUB_ELIGIBLE_SPONSORSHIPS`/`GITHUB_SPONSORS_MIN_PAYMENT` are read once to seed roles.
+3. Run the new image against a copy of the database and look for duplicate accounts:
+
+   ```bash
+   docker compose run --rm tabby tabby migrate
+   docker compose run --rm tabby tabby user duplicates --dry-run
+   ```
+
+   It lists pairs that share a verified email or a name on the same provider, with a suggested survivor and what a
+   merge would move.
+
+### The upgrade
+
+```bash
+docker compose stop tabby
+docker compose pull tabby        # or: git pull && docker compose build tabby
+docker compose up -d tabby
+docker compose logs tabby
+```
+
+The first migration adopts the Django schema: on a database Django migrated it only records itself. The rest add
+tables and indexes (`tabby_session`, roles, `tabby_admin_audit`, a unique index on `config_sync_token`) and change
+no Django table, apart from regenerating sync tokens that collide (rare).
+
+### After the upgrade
+
+1. Make an administrator: `tabby user set-staff <name> true --superuser`.
+2. Merge duplicates, newest into oldest unless the report suggests otherwise:
+
+   ```bash
+   tabby user merge <loser> <survivor> --dry-run
+   tabby user merge <loser> <survivor>
+   ```
+
+   Configs and social links move to the survivor, which keeps its sync token. The loser's token stops working;
+   the command prints it so you can tell that user.
+3. Once `tabby user duplicates` is empty, add the unique email index, which stops new duplicates:
+
+   ```bash
+   tabby user email-index --check
+   tabby user email-index
+   ```
+
+4. Check roles: `tabby role list` and `tabby role explain <user>`.
+
+### Rollback
+
+The new migrations only add tables and indexes, so the previous Django image runs on the same database for one
+release. Stop the new container and start the old image; everyone is logged out once more. Changes made in between
+(new users, configs, merges) are kept, but roles, sessions and the audit log are invisible to Django. Drop the
+email index before rolling back if a Django login could create a user whose email differs from another only in
+case.
 
 ## Troubleshooting
 
-### Build Fails with Memory Error
+### The server exits at startup
 
-The frontend build requires significant memory. Solutions:
-- Use a machine with at least 4GB RAM for building
-- Use a pre-built Docker image (when available)
-- Increase Docker memory limit
+The log names the variable: `SECRET_KEY is invalid` (set one, or enable `DEBUG` for local work only),
+`DATABASE_URL is required`, or a `CONNECTION_GATEWAY_AUTH_*` file that doesn't exist inside the container.
 
-### "No authentication providers configured"
+### No login buttons
 
-No OAuth providers are set. Configure at least one:
-```bash
-docker-compose exec tabby printenv | grep SOCIAL_AUTH
-```
-
-### Database Connection Errors
+No provider has all its variables set:
 
 ```bash
-# Check database is running
-docker-compose ps db
-
-# Check database logs
-docker-compose logs db
-
-# Test connection
-docker-compose exec tabby python -c "import django; django.setup(); from django.db import connection; connection.ensure_connection()"
+docker compose exec tabby printenv | grep SOCIAL_AUTH
+curl http://localhost:9090/api/1/auth/providers
 ```
 
-### OAuth Callback Errors
+### Database connection errors
 
-Verify your callback URLs match exactly:
-- GitHub: `https://YOUR_DOMAIN/complete/github/`
-- Google: `https://YOUR_DOMAIN/complete/google-oauth2/`
-- Azure AD: `https://YOUR_DOMAIN/complete/azuread-tenant-oauth2/`
-
-### Container Starts but Page is Blank
-
-Check for JavaScript errors in browser console. Common causes:
-- Mixed content (HTTP/HTTPS mismatch)
-- CORS issues
-- Missing app distribution
+The server retries for 60 s, logging `database not reachable yet`. After that:
 
 ```bash
-# Check if app distribution exists
-docker-compose exec tabby ls -la /app/app-dist/
+docker compose ps db
+docker compose logs db
+docker compose exec tabby tabby migrate
 ```
+
+### OAuth callback errors
+
+`redirect_uri mismatch` means the URL the server sent differs from the one registered: check the callback is
+`https://YOUR_DOMAIN/api/1/auth/social/complete/<backend>/`, trailing slash included, and that the proxy sends
+`X-Forwarded-Proto` and `X-Forwarded-Host`.
+
+### "Contact your administrator" at login
+
+The provider account matches no linked account, and its email is unverified or belongs to more than one user. Link
+or merge the accounts with `tabby user`.
+
+### Gateway errors after upgrading
+
+A certificate or hostname error in the log means the gateway's certificate doesn't verify any more: see
+[Gateway TLS](#gateway-tls). `tabby gateway list` shows what's registered.
+
+### The terminal stays blank
+
+- No Tabby version is installed: `docker compose exec tabby ls /app-dist`, then `tabby add-version`.
+- Mixed content (HTTP/HTTPS) or a proxy that drops the WebSocket upgrade: check the browser console.

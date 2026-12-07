@@ -1,5 +1,15 @@
-backend/__pycache__
-backend/public
-frontend/build
-frontend/build-server
-frontend/node_modules
+# The image builds from Cargo, bridge/, public/ and style/ only
+.claude
+.env
+.git
+.github
+.vscode
+app-dist
+backend
+bridge/node_modules
+bridge/dist
+docs
+frontend
+public/bridge/*
+!public/bridge/.gitkeep
+target
