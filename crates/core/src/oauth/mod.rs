@@ -214,8 +214,7 @@ impl OAuth {
 
     /// The provider's authorize URL and what the callback will need.
     pub async fn start(&self, backend: Backend, redirect_uri: &str) -> Result<(String, Pending), LoginError> {
-        // social-core 4.1.0's OpenIdConnectAuth has no name, so `oidc` 404ed (B14)
-        if !backend.is_configured(&self.settings) || backend == Backend::Oidc {
+        if !backend.is_configured(&self.settings) {
             return Err(LoginError::NotConfigured);
         }
         providers::start(self, backend, redirect_uri).await
@@ -229,7 +228,7 @@ impl OAuth {
         params: &HashMap<String, String>,
         pending: &Pending,
     ) -> Result<Identity, LoginError> {
-        if !backend.is_configured(&self.settings) || backend == Backend::Oidc {
+        if !backend.is_configured(&self.settings) {
             return Err(LoginError::NotConfigured);
         }
         let state = params.get("state").map(String::as_str).unwrap_or_default();

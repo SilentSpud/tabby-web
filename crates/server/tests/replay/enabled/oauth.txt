@@ -8,7 +8,7 @@ github-complete-returning-user
 github-complete-next-relative
 github-complete-email-match
 github-complete
-social-login-oidc
+# social-login-oidc: B14, a working OIDC login (302) instead of 404; tests/oauth.rs b14_generic_oidc_login
 # social-login-unconfigured: 404 instead of a redirect to the provider with client_id=None
 # social-complete-no-session, github-complete-already-associated: a 400/403 "Login failed" page instead of a 500
 # github-complete-connect: the pending login is removed from the session (one use), so sessionid is sent again

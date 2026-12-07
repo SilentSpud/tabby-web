@@ -1,5 +1,5 @@
-//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4), and bugs B3 and
-//! B10 against their `fixtures/bugs/<id>.json`.
+//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4), and bugs B3, B10
+//! and B14 against their `fixtures/bugs/<id>.json`.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -38,7 +38,7 @@ struct Env {
     app: Router,
     db: DatabaseConnection,
     host: &'static str,
-    _idp: MockServer,
+    idp: MockServer,
     slots: Slots,
     _github: MockServer,
 }
@@ -160,7 +160,7 @@ async fn env_with(extra: &[(&str, &str)]) -> Env {
             .with_rewrite(format!("https://{AUTH0_DOMAIN}/"), format!("{base}/auth0/")),
     );
     let host = if vars.contains_key("FRONTEND_URL") { "tabby-split" } else { "tabby-bugs" };
-    Env { app: build_router(state), db: conn, host, _idp: idp, slots: idp_slots, _github: github }
+    Env { app: build_router(state), db: conn, host, idp, slots: idp_slots, _github: github }
 }
 
 async fn env() -> Env {
@@ -383,6 +383,78 @@ async fn auth0_row_adopted() {
     let c = claims(&iss, "auth0-client", "auth0|77", json!({"nickname": "zed", "email": "z@example.test", "picture": "p"}));
     assert_adopted(&e, "auth0", "auth0|77", "auth0|77", "c", Some(c)).await;
     assert_eq!(e.rows().await[0].extra()["picture"], json!("p"));
+}
+
+/// B14: generic OIDC works end to end; uid is userinfo's `sub`.
+#[tokio::test]
+async fn b14_generic_oidc_login() {
+    let fixture = bug("B14");
+    let e = env_with(&[("SOCIAL_AUTH_OIDC_GROUPS_CLAIM", "roles")]).await;
+    let mut jar = Jar::new();
+    let res = e.get(fixture["observed"]["request"]["path"].as_str().unwrap(), &mut jar).await;
+    assert_eq!(json!(res.status().as_u16()), fixture["expected"]["status"]);
+    let location = Url::parse(res.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+    assert_eq!(location.as_str().split('?').next().unwrap(), format!("{}/oidc/authorize", e.idp.uri()));
+    let q: HashMap<String, String> = location.query_pairs().into_owned().collect();
+    for k in ["state", "nonce", "code_challenge"] {
+        assert!(q.get(k).is_some_and(|v| v.len() >= 32), "{k}");
+    }
+    assert_eq!(q["scope"], "openid profile email");
+    let iss = format!("{}/oidc", e.idp.uri());
+    let mut c = claims(&iss, "oidc-client", "oidc-sub-1", json!({"roles": ["admins"]}));
+    c["nonce"] = json!(q["nonce"]);
+    *e.slots.id_token.lock().unwrap() = mint(c);
+    e.userinfo(json!({"sub": "oidc-sub-1", "preferred_username": "olga", "email": "olga@example.test", "email_verified": true, "name": "Olga O"}));
+    let res = e.callback("oidc", "c", &q["state"], &mut jar).await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    assert_eq!(res.headers()[header::LOCATION], "/");
+    let rows = e.rows().await;
+    assert_eq!((rows[0].provider.as_str(), rows[0].uid.as_str()), ("oidc", "oidc-sub-1"));
+    assert_eq!(rows[0].extra()["groups"], json!(["admins"]));
+    assert_eq!(rows[0].extra()["id"], json!("oidc-sub-1"));
+    let u = user::Entity::find_by_id(rows[0].user_id).one(&e.db).await.unwrap().unwrap();
+    assert_eq!((u.username.as_str(), u.email.as_str(), u.first_name.as_str()), ("olga", "olga@example.test", "Olga"));
+    assert_eq!(e.session_user(&jar).await, Some(u.id));
+}
+
+/// An ID token that fails any check logs nobody in and writes nothing.
+#[tokio::test]
+async fn oidc_rejects_bad_id_tokens() {
+    let e = env().await;
+    let iss = format!("{}/oidc", e.idp.uri());
+    e.userinfo(json!({"sub": "s", "email": "x@example.test", "email_verified": true}));
+    let hs256 = {
+        let c = claims(&iss, "oidc-client", "s", json!({}));
+        jsonwebtoken::encode(&Header::new(Algorithm::HS256), &c, &EncodingKey::from_secret(b"oidc-secret").unwrap()).unwrap()
+    };
+    let cases: Vec<(&str, Option<Value>, Option<String>)> = vec![
+        ("wrong audience", Some(claims(&iss, "someone-else", "s", json!({}))), None),
+        ("wrong issuer", Some(claims("https://evil.test", "oidc-client", "s", json!({}))), None),
+        ("expired", Some(json!({"iss": iss, "aud": "oidc-client", "sub": "s", "iat": now() - 4000, "exp": now() - 3000})), None),
+        ("too old", Some(json!({"iss": iss, "aud": "oidc-client", "sub": "s", "iat": now() - 3000, "exp": now() + 300})), None),
+        ("wrong nonce", Some(claims(&iss, "oidc-client", "s", json!({"nonce": "other"}))), Some("keep".into())),
+        ("userinfo sub differs", Some(claims(&iss, "oidc-client", "other-sub", json!({}))), None),
+        ("hs256", None, Some(hs256)),
+    ];
+    for (what, c, raw) in cases {
+        let mut jar = Jar::new();
+        let q = e.start("oidc", None, &mut jar).await;
+        let token = match (c, raw) {
+            (Some(mut c), keep) => {
+                if keep.is_none() {
+                    c["nonce"] = json!(q["nonce"]);
+                }
+                mint(c)
+            }
+            (None, Some(raw)) => raw,
+            _ => unreachable!(),
+        };
+        *e.slots.id_token.lock().unwrap() = token;
+        let res = e.callback("oidc", "c", &q["state"], &mut jar).await;
+        assert_eq!(res.status(), StatusCode::BAD_GATEWAY, "{what}");
+        assert_eq!(e.counts().await, (0, 0), "{what}");
+        assert_eq!(e.session_user(&jar).await, None, "{what}");
+    }
 }
 
 /// B3: each payload from the fixture ends where `expected_location` says.

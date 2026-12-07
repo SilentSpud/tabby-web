@@ -266,9 +266,21 @@ pub(super) async fn finish(
             if id_token.is_empty() {
                 return Err(LoginError::IdToken("the token response has no id_token".into()));
             }
-            let claims =
+            let mut claims =
                 oauth.verify_id_token(&id_token, &discovery, &client_id, pending.nonce.as_deref()).await?;
             let sub = s(&Value::Object(claims.clone()), "sub");
+            if backend == Backend::Oidc
+                && let Some(url) = &discovery.userinfo_endpoint
+            {
+                // social_core took uid and details from userinfo; its sub must be the token's (OIDC Core 5.3.2)
+                let info = oauth.get(url, Some(&access)).await?;
+                if s(&info, "sub") != sub {
+                    return Err(LoginError::IdToken("userinfo sub differs from the ID token".into()));
+                }
+                if let Value::Object(info) = info {
+                    claims.extend(info);
+                }
+            }
             let c = Value::Object(claims.clone());
             let email = non_empty(s(&c, "email")).unwrap_or_else(|| s(&c, "upn"));
             let (first, last) = names(&s(&c, "name"), &s(&c, "given_name"), &s(&c, "family_name"));
