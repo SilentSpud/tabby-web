@@ -1,0 +1,3 @@
+# /api/1/gateways/choose (feat/rust-roles)
+gateways-choose-none
+# B4 and B13 changed on purpose: tests/gateways.rs, against fixtures/bugs/B4.json and B13.json

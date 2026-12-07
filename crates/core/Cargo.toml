@@ -19,6 +19,8 @@ object_store.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true
 reqwest.workspace = true
+rustls-native-certs.workspace = true
+rustls.workspace = true
 sea-orm.workspace = true
 semver.workspace = true
 serde.workspace = true
@@ -29,10 +31,12 @@ tabby-migration.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-wiremock = "0.6.5"
 tokio.workspace = true
+wiremock.workspace = true

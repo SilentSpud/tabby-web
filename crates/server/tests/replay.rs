@@ -323,6 +323,8 @@ fn match_json(expected: &Value, actual: &Value, at: &str, errors: &mut Vec<Strin
                 match (e.get(k), a.get(k)) {
                     (Some(ev), Some(av)) => match_json(ev, av, &format!("{at}.{k}"), errors),
                     (Some(_), None) => errors.push(format!("{at}.{k}: missing")),
+                    // Fields the plan adds to the user API on purpose
+                    (None, Some(_)) if ["is_staff", "roles", "connection_limit"].contains(&k.as_str()) => {}
                     (None, Some(av)) => errors.push(format!("{at}.{k}: unexpected {av}")),
                     (None, None) => {}
                 }

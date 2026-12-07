@@ -6,9 +6,9 @@ use axum::routing::get;
 use axum::{Json, Router};
 use bytes::Bytes;
 use http::HeaderMap;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::Serialize;
-use tabby_core::entities::{social_auth, user};
+use tabby_core::entities::user;
+use tabby_core::sponsors;
 use tabby_core::users::{self, GATEWAY_MAX, ProfileUpdate};
 
 use super::configs::{Fields, parse_body};
@@ -28,31 +28,14 @@ struct UserOut {
     is_pro: bool,
     is_sponsor: bool,
     github_username: Option<String>,
-}
-
-struct Sponsorship {
-    is_pro: bool,
-    is_sponsor: bool,
-    github_username: Option<String>,
-}
-
-// MERGE: replace with tabby_core::sponsors::check
-async fn sponsorship(state: &AppState, user: &user::Model) -> ApiResult<Sponsorship> {
-    let github = social_auth::Entity::find()
-        .filter(social_auth::Column::UserId.eq(user.id))
-        .filter(social_auth::Column::Provider.eq("github"))
-        .order_by_asc(social_auth::Column::Id)
-        .one(&state.db)
-        .await?;
-    Ok(Sponsorship {
-        is_pro: user.force_pro || state.settings.github_eligible_sponsorships.is_empty(),
-        is_sponsor: false,
-        github_username: github.and_then(|g| g.extra().get("login").and_then(|v| v.as_str()).map(str::to_owned)),
-    })
+    /// Additive (plan §3.7, §3.9); old clients ignore them.
+    is_staff: bool,
+    roles: Vec<String>,
+    connection_limit: Option<u32>,
 }
 
 async fn render(state: &AppState, user: user::Model) -> ApiResult<Json<UserOut>> {
-    let s = sponsorship(state, &user).await?;
+    let s = sponsors::check(&state.db, &user).await?;
     Ok(Json(UserOut {
         id: user.id,
         username: user.username,
@@ -63,6 +46,9 @@ async fn render(state: &AppState, user: user::Model) -> ApiResult<Json<UserOut>>
         is_pro: s.is_pro,
         is_sponsor: s.is_sponsor,
         github_username: s.github_username,
+        is_staff: user.is_staff,
+        roles: s.roles,
+        connection_limit: s.connection_limit,
     }))
 }
 
