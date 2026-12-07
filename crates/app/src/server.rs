@@ -3,13 +3,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
-use axum::extract::{FromRef, State};
+use axum::extract::{Request, State};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
-use http::{HeaderMap, Request, StatusCode, header};
+use http::{HeaderMap, StatusCode, header};
 use leptos::prelude::*;
-use leptos_axum::{LeptosRoutes, generate_route_list, handle_server_fns_with_context};
+use leptos_axum::{LeptosRoutes, generate_route_list};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::api::backend::Backend;
@@ -26,34 +25,18 @@ pub struct UiOptions {
     pub trusted_origins: Vec<String>,
 }
 
-#[derive(Clone)]
-struct UiState {
-    leptos: LeptosOptions,
-    backend: Arc<Backend>,
-    trusted: Arc<Vec<String>>,
-}
-
-impl FromRef<UiState> for LeptosOptions {
-    fn from_ref(s: &UiState) -> Self {
-        s.leptos.clone()
-    }
-}
-
-/// `/`, `/app`, `/login`, `/admin/*` (SSR), `POST /_sf/*`, and the site's `/pkg`, `/bridge`, `/fonts`,
+/// `/`, `/app`, `/login`, `/admin/*` (SSR), `POST /_sf/*` (behind the origin check), and the site's `/pkg`, `/bridge`, `/fonts`,
 /// `/logo.svg`, `/favicon.png`. The caller must put a [`Viewer`] in each request's extensions, from the
 /// session only, before these routes run.
 pub fn router<S: Clone + Send + Sync + 'static>(opts: UiOptions) -> Router<S> {
     let site = PathBuf::from(opts.leptos.site_root.as_ref());
     let pkg = site.join(opts.leptos.site_pkg_dir.as_ref());
-    let state = UiState {
-        leptos: opts.leptos.clone(),
-        backend: opts.backend.clone(),
-        trusted: Arc::new(opts.trusted_origins),
-    };
+    let trusted = Arc::new(opts.trusted_origins);
     let backend = opts.backend;
     let leptos = opts.leptos;
+    let state = leptos.clone();
     Router::new()
-        .route("/_sf/{*fn_name}", post(server_fn_handler))
+        // Registers every server function's own route as well, with the same context
         .leptos_routes_with_context(
             &state,
             generate_route_list(App),
@@ -65,21 +48,23 @@ pub fn router<S: Clone + Send + Sync + 'static>(opts: UiOptions) -> Router<S> {
         .nest_service("/fonts", ServeDir::new(site.join("fonts")))
         .route_service("/logo.svg", ServeFile::new(site.join("logo.svg")))
         .route_service("/favicon.png", ServeFile::new(site.join("favicon.png")))
+        .layer(from_fn_with_state(trusted, guard_server_fns))
         .with_state(state)
 }
 
-async fn server_fn_handler(State(state): State<UiState>, req: Request<Body>) -> Response {
-    if !same_origin(req.headers(), &state.trusted) {
+async fn guard_server_fns(
+    State(trusted): State<Arc<Vec<String>>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if req.uri().path().starts_with("/_sf/") && !same_origin(req.headers(), &trusted) {
         return (
             StatusCode::FORBIDDEN,
             "Cross-origin server function call refused",
         )
             .into_response();
     }
-    let backend = state.backend.clone();
-    handle_server_fns_with_context(move || provide_context(backend.clone()), req)
-        .await
-        .into_response()
+    next.run(req).await
 }
 
 /// CSRF for `/_sf/` (plan §4.3): the generated client can't send `X-XSRF-TOKEN`, so require proof the call came
