@@ -129,6 +129,21 @@ async fn b8_minimum_defaults_to_zero() {
 }
 
 #[tokio::test]
+async fn b15_every_github_link_is_checked() {
+    let expected = &fixture("B15")["expected"];
+    assert_eq!(expected["status"], 200);
+    let server = MockServer::start().await;
+    github("dave-token", &[], &server).await;
+    github("carol-token", &[("eugeny", 5)], &server).await;
+    let db = setup(&[("GITHUB_ELIGIBLE_SPONSORSHIPS", "eugeny"), ("GITHUB_SPONSORS_MIN_PAYMENT", "3")]).await;
+    let dave = user_with_github(&db, "dave", &[("dave", "dave-token"), ("carol-gh", "carol-token")]).await;
+    let status = check_with(&db, &Sponsors::new(&server.uri()), &dave).await.unwrap();
+    assert!(status.is_sponsor && status.is_pro);
+    assert_eq!(status.github_username.as_deref(), Some("dave"), "the oldest link names the user");
+    assert_eq!(status.roles, ["Everyone", "Sponsor"]);
+}
+
+#[tokio::test]
 async fn pages_of_100_and_failures() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
