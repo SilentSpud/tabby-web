@@ -5,6 +5,7 @@ social-login-no-slash
 social-login-unknown
 github-complete-new-user
 github-complete-returning-user
+github-complete-next-relative
 github-complete-email-match
 github-complete
 social-login-oidc

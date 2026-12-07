@@ -1,5 +1,7 @@
-//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4).
+//! Social login against mocked providers: Django-shaped rows keep their user (plan §3.4), and bug B3
+//! against `fixtures/bugs/B3.json`.
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -39,6 +41,11 @@ struct Env {
     _idp: MockServer,
     slots: Slots,
     _github: MockServer,
+}
+
+fn bug(id: &str) -> Value {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/bugs/{id}.json"));
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
 fn jwks() -> Value {
@@ -376,6 +383,23 @@ async fn auth0_row_adopted() {
     let c = claims(&iss, "auth0-client", "auth0|77", json!({"nickname": "zed", "email": "z@example.test", "picture": "p"}));
     assert_adopted(&e, "auth0", "auth0|77", "auth0|77", "c", Some(c)).await;
     assert_eq!(e.rows().await[0].extra()["picture"], json!("p"));
+}
+
+/// B3: each payload from the fixture ends where `expected_location` says.
+#[tokio::test]
+async fn b3_next_rule() {
+    let fixture = bug("B3");
+    let split = env_with(&[("FRONTEND_URL", "https://frontend.test"), ("BACKEND_URL", "https://tabby-split")]).await;
+    let same = env().await;
+    for case in fixture["observed"]["cases"].as_array().unwrap() {
+        let e = if case["variant"] == "tabby-split" { &split } else { &same };
+        let next = case["next"].as_str().unwrap();
+        let mut jar = Jar::new();
+        let q = e.start("github", Some(next), &mut jar).await;
+        let res = e.callback("github", "dave", &q["state"], &mut jar).await;
+        assert_eq!(res.status(), StatusCode::FOUND, "{next}");
+        assert_eq!(res.headers()[header::LOCATION], case["expected_location"].as_str().unwrap(), "{next}");
+    }
 }
 
 #[tokio::test]

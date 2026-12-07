@@ -15,8 +15,10 @@ mod http;
 mod oidc;
 mod pipeline;
 mod providers;
+mod redirect;
 
 pub use pipeline::complete;
+pub use redirect::safe_next;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backend {
@@ -129,6 +131,7 @@ pub struct Pending {
     pub nonce: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifier: Option<String>,
+    /// Already checked by [`safe_next`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
 }

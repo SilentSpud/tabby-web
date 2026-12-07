@@ -100,6 +100,7 @@ async fn append_slash(uri: Uri) -> Response {
 async fn login(
     State(state): State<AppState>,
     Path(name): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
     session: Session,
 ) -> Response {
@@ -107,9 +108,12 @@ async fn login(
     let Some(backend) = Backend::from_name(&name).filter(|b| b.is_configured(&state.settings)) else {
         return web::not_found();
     };
+    let mut hosts = state.settings.redirect_hosts();
+    hosts.push(request_origin(&headers).1);
+    let next = query.get("next").and_then(|n| oauth::safe_next(n, &hosts));
     match state.oauth.start(backend, &callback_url(&headers, backend)).await {
         Ok((url, pending)) => {
-            session.insert(&session_key(backend), pending);
+            session.insert(&session_key(backend), Pending { next, ..pending });
             never_cache(web::found(&url))
         }
         Err(e) => failure(&state, backend, e),
