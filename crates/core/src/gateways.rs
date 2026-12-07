@@ -43,7 +43,7 @@ fn host_for_url(host: &str) -> String {
 }
 
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 static NATIVE_ROOTS: LazyLock<Arc<RootCertStore>> = LazyLock::new(|| {
