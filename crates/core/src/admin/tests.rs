@@ -542,3 +542,18 @@ async fn merge_moves_role_grants() {
     assert_eq!(row.action, "user.merge");
     assert!(row.detail.contains("\"role_grants_moved\":[\"Power\"]"));
 }
+
+#[tokio::test]
+async fn probing_a_dead_gateway_is_a_result_and_audited() {
+    let db = setup().await;
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let new = NewGateway { host: "127.0.0.1".into(), port: 1234, admin_port: i32::from(closed), secure: true, enabled: true };
+    let g = add_gateway(&db, &Actor::cli(), new).await.unwrap();
+    let tls = crate::config::GatewayTls::default();
+    let p = probe_gateway(&db, &Actor::cli(), &tls, g.id).await.unwrap();
+    assert!(!p.ok && p.error.is_some());
+    let row = audit_rows(&db).await.pop().unwrap();
+    assert_eq!((row.action.as_str(), row.target_id.as_deref()), ("gateway.probe", Some(&*g.id.to_string())));
+    assert!(row.detail.contains("\"ok\":false"));
+    assert!(matches!(probe_gateway(&db, &Actor::cli(), &tls, g.id + 1).await, Err(CoreError::NotFound)));
+}

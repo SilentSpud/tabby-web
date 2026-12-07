@@ -18,7 +18,8 @@ pub use duplicates::{
     create_email_index, email_index_status, find_duplicates, merge_users,
 };
 pub use gateways::{
-    GatewayInfo, GatewayPatch, NewGateway, add_gateway, edit_gateway, get_gateway, list_gateways, remove_gateway,
+    GatewayInfo, GatewayPatch, NewGateway, ProbeResult, add_gateway, edit_gateway, get_gateway, list_gateways,
+    probe_gateway, remove_gateway,
 };
 pub use roles::{
     UserRoles, add_role, add_role_rule, edit_role, grant_role, list_roles, preview_rule, remove_role, remove_role_rule,
