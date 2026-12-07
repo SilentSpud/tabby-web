@@ -4818,8 +4818,8 @@ dependencies = [
 name = "tabby-app"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "axum",
- "chrono",
  "console_error_panic_hook",
  "http",
  "js-sys",
@@ -4827,14 +4827,15 @@ dependencies = [
  "leptos_axum",
  "leptos_meta",
  "leptos_router",
+ "sea-orm",
  "semver",
  "serde",
  "serde_json",
+ "tabby-core",
  "tokio",
  "tower",
  "tower-http 0.7.1",
  "tracing",
- "tracing-subscriber",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

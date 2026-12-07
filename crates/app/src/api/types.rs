@@ -72,6 +72,16 @@ pub struct SessionState {
     pub upgrade_offers: Vec<RoleOffer>,
     /// Whether a GitHub login exists, for "Connect a GitHub account".
     pub github_login: bool,
+    /// The viewer's own logins, for Settings (B15).
+    pub links: Vec<OwnLink>,
+}
+
+/// One of the viewer's logins. Never carries `extra_data` (provider tokens live there).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnLink {
+    pub id: i64,
+    pub provider: String,
+    pub label: String,
 }
 
 /// Settings → Apply. `None` clears the field.

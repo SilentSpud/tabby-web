@@ -19,6 +19,8 @@ pub struct AppCtx {
     pub limit: RwSignal<Option<u32>>,
     pub offers: StoredValue<Vec<RoleOffer>>,
     pub github_login: bool,
+    /// The viewer's logins (B15).
+    pub links: RwSignal<Vec<OwnLink>>,
     pub sockets: RwSignal<Vec<SocketInfo>>,
     /// Set once the terminal iframe has been pointed at a version (browser only).
     pub show_app: RwSignal<bool>,
@@ -54,6 +56,7 @@ impl AppCtx {
             limit: RwSignal::new(s.connection_limit),
             offers: StoredValue::new(s.upgrade_offers),
             github_login: s.github_login,
+            links: RwSignal::new(s.links),
             sockets: RwSignal::new(vec![]),
             show_app: RwSignal::new(false),
             reload: RwSignal::new(0),
