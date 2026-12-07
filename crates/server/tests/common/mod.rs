@@ -134,4 +134,3 @@ pub async fn call(
 pub fn json(body: &Bytes) -> Value {
     serde_json::from_slice(body).unwrap()
 }
-

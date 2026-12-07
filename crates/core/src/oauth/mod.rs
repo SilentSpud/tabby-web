@@ -118,7 +118,12 @@ pub fn providers(settings: &Settings) -> Vec<ProviderInfo> {
         .filter(|b| b.is_configured(settings))
         .map(|b| {
             let (name, icon, cls) = b.button();
-            ProviderInfo { id: b.name(), name: b.setting(settings, "NAME").unwrap_or_else(|| name.to_owned()), icon, cls }
+            ProviderInfo {
+                id: b.name(),
+                name: b.setting(settings, "NAME").unwrap_or_else(|| name.to_owned()),
+                icon,
+                cls,
+            }
         })
         .collect()
 }
@@ -250,8 +255,10 @@ mod tests {
     use super::*;
 
     fn settings(pairs: &[(&str, &str)]) -> Settings {
-        let mut map: BTreeMap<String, String> =
-            [("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k")].iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
+        let mut map: BTreeMap<String, String> = [("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k")]
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
         map.extend(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
         Settings::from_env(&move |k| map.get(k).cloned()).unwrap()
     }

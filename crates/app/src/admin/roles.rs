@@ -139,12 +139,7 @@ fn RoleForm(input: RoleInput, refresh: RwSignal<u32>, title: &'static str) -> im
     let id = input.id;
     let name = RwSignal::new(input.name);
     let description = RwSignal::new(input.description);
-    let limit = RwSignal::new(
-        input
-            .max_connections
-            .map(|n| n.to_string())
-            .unwrap_or_default(),
-    );
+    let limit = RwSignal::new(input.max_connections.map(|n| n.to_string()).unwrap_or_default());
     let text = RwSignal::new(input.upgrade_text);
     let url = RwSignal::new(input.upgrade_url.unwrap_or_default());
     let is_default = RwSignal::new(input.is_default);
@@ -156,9 +151,7 @@ fn RoleForm(input: RoleInput, refresh: RwSignal<u32>, title: &'static str) -> im
             n => match n.parse() {
                 Ok(n) => Some(n),
                 Err(_) => {
-                    return error.set(Some(
-                        "The limit is a whole number, or empty for unlimited.".into(),
-                    ));
+                    return error.set(Some("The limit is a whole number, or empty for unlimited.".into()));
                 }
             },
         };

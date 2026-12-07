@@ -450,9 +450,13 @@ async fn audit_filters() {
 }
 
 async fn role(db: &DatabaseConnection, name: &str, max: Option<u32>) -> crate::roles::role::Model {
-    add_role(db, &Actor::cli(), crate::roles::RoleFields { name: name.into(), max_connections: max, ..Default::default() })
-        .await
-        .unwrap()
+    add_role(
+        db,
+        &Actor::cli(),
+        crate::roles::RoleFields { name: name.into(), max_connections: max, ..Default::default() },
+    )
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -487,7 +491,16 @@ async fn role_changes_are_audited() {
     let actions: Vec<String> = audit_rows(&db).await.into_iter().map(|r| r.action).collect();
     assert_eq!(
         actions,
-        ["role.add", "role.add", "role.edit", "role.rule_add", "role.grant", "role.revoke", "role.rule_remove", "role.remove"]
+        [
+            "role.add",
+            "role.add",
+            "role.edit",
+            "role.rule_add",
+            "role.grant",
+            "role.revoke",
+            "role.rule_remove",
+            "role.remove"
+        ]
     );
     let edit = audit_rows(&db).await.into_iter().find(|r| r.action == "role.edit").unwrap();
     let detail: serde_json::Value = serde_json::from_str(&edit.detail).unwrap();
@@ -547,7 +560,8 @@ async fn merge_moves_role_grants() {
 async fn probing_a_dead_gateway_is_a_result_and_audited() {
     let db = setup().await;
     let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
-    let new = NewGateway { host: "127.0.0.1".into(), port: 1234, admin_port: i32::from(closed), secure: true, enabled: true };
+    let new =
+        NewGateway { host: "127.0.0.1".into(), port: 1234, admin_port: i32::from(closed), secure: true, enabled: true };
     let g = add_gateway(&db, &Actor::cli(), new).await.unwrap();
     let tls = crate::config::GatewayTls::default();
     let p = probe_gateway(&db, &Actor::cli(), &tls, g.id).await.unwrap();

@@ -308,7 +308,14 @@ fn claims(iss: &str, aud: &str, sub: &str, extra: Value) -> Value {
 
 /// Logs in through Rust as an account Django already linked, and checks §3.4's promise: same user, canonical uid,
 /// no new rows.
-async fn assert_adopted(e: &Env, provider: &str, legacy_uid: &str, canonical: &str, code: &str, id_token: Option<Value>) {
+async fn assert_adopted(
+    e: &Env,
+    provider: &str,
+    legacy_uid: &str,
+    canonical: &str,
+    code: &str,
+    id_token: Option<Value>,
+) {
     let owner = django_user(&e.db, "owner", "owner@example.test").await;
     django_row(&e.db, provider, legacy_uid, owner.id, json!({"auth_time": 1, "access_token": "old"})).await;
     let before = e.counts().await;
@@ -329,7 +336,9 @@ async fn github_row_adopted() {
     let e = env().await;
     assert_adopted(&e, "github", "1005", "1005", "frank", None).await;
     let extra = e.rows().await[0].extra();
-    for (k, v) in [("login", json!("frank")), ("id", json!(1005)), ("expires", Value::Null), ("token_type", json!("bearer"))] {
+    for (k, v) in
+        [("login", json!("frank")), ("id", json!(1005)), ("expires", Value::Null), ("token_type", json!("bearer"))]
+    {
         assert_eq!(extra[k], v, "{k}");
     }
 }
@@ -340,7 +349,10 @@ async fn gitlab_row_adopted() {
     e.userinfo(json!({"id": 42, "username": "gl", "email": "gl@example.test", "name": "Gil Lab", "confirmed_at": "2020-01-01"}));
     assert_adopted(&e, "gitlab", "42", "42", "c", None).await;
     let extra = e.rows().await[0].extra();
-    assert_eq!((extra["id"].clone(), extra["expires"].clone(), extra["refresh_token"].clone()), (json!(42), json!(3600), json!("rt-123")));
+    assert_eq!(
+        (extra["id"].clone(), extra["expires"].clone(), extra["refresh_token"].clone()),
+        (json!(42), json!(3600), json!("rt-123"))
+    );
 }
 
 #[tokio::test]
@@ -368,7 +380,12 @@ async fn microsoft_graph_row_adopted() {
 async fn azure_tenant_row_adopted() {
     let e = env().await;
     let iss = format!("https://sts.windows.net/{TENANT_ID}/");
-    let c = claims(&iss, "azure-client", "az-sub", json!({"name": "Ann Azure", "upn": "ann@contoso.test", "groups": ["ops"]}));
+    let c = claims(
+        &iss,
+        "azure-client",
+        "az-sub",
+        json!({"name": "Ann Azure", "upn": "ann@contoso.test", "groups": ["ops"]}),
+    );
     assert_adopted(&e, "azuread-tenant-oauth2", "az-sub", "az-sub", "c", Some(c)).await;
     let extra = e.rows().await[0].extra();
     assert_eq!(extra["groups"], json!(["ops"]));
@@ -380,7 +397,8 @@ async fn azure_tenant_row_adopted() {
 async fn auth0_row_adopted() {
     let e = env().await;
     let iss = format!("https://{AUTH0_DOMAIN}/");
-    let c = claims(&iss, "auth0-client", "auth0|77", json!({"nickname": "zed", "email": "z@example.test", "picture": "p"}));
+    let c =
+        claims(&iss, "auth0-client", "auth0|77", json!({"nickname": "zed", "email": "z@example.test", "picture": "p"}));
     assert_adopted(&e, "auth0", "auth0|77", "auth0|77", "c", Some(c)).await;
     assert_eq!(e.rows().await[0].extra()["picture"], json!("p"));
 }
@@ -425,13 +443,22 @@ async fn oidc_rejects_bad_id_tokens() {
     e.userinfo(json!({"sub": "s", "email": "x@example.test", "email_verified": true}));
     let hs256 = {
         let c = claims(&iss, "oidc-client", "s", json!({}));
-        jsonwebtoken::encode(&Header::new(Algorithm::HS256), &c, &EncodingKey::from_secret(b"oidc-secret").unwrap()).unwrap()
+        jsonwebtoken::encode(&Header::new(Algorithm::HS256), &c, &EncodingKey::from_secret(b"oidc-secret").unwrap())
+            .unwrap()
     };
     let cases: Vec<(&str, Option<Value>, Option<String>)> = vec![
         ("wrong audience", Some(claims(&iss, "someone-else", "s", json!({}))), None),
         ("wrong issuer", Some(claims("https://evil.test", "oidc-client", "s", json!({}))), None),
-        ("expired", Some(json!({"iss": iss, "aud": "oidc-client", "sub": "s", "iat": now() - 4000, "exp": now() - 3000})), None),
-        ("too old", Some(json!({"iss": iss, "aud": "oidc-client", "sub": "s", "iat": now() - 3000, "exp": now() + 300})), None),
+        (
+            "expired",
+            Some(json!({"iss": iss, "aud": "oidc-client", "sub": "s", "iat": now() - 4000, "exp": now() - 3000})),
+            None,
+        ),
+        (
+            "too old",
+            Some(json!({"iss": iss, "aud": "oidc-client", "sub": "s", "iat": now() - 3000, "exp": now() + 300})),
+            None,
+        ),
         ("wrong nonce", Some(claims(&iss, "oidc-client", "s", json!({"nonce": "other"}))), Some("keep".into())),
         ("userinfo sub differs", Some(claims(&iss, "oidc-client", "other-sub", json!({}))), None),
         ("hs256", None, Some(hs256)),
@@ -486,7 +513,11 @@ async fn b10_unverified_email_not_associated() {
     let who = e.session_user(&jar).await.unwrap();
     assert_ne!(who, alice.id);
     let mallory = user::Entity::find_by_id(who).one(&e.db).await.unwrap().unwrap();
-    assert_eq!((mallory.username.as_str(), mallory.email.as_str()), ("mallory", ""), "an unverified address is not stored");
+    assert_eq!(
+        (mallory.username.as_str(), mallory.email.as_str()),
+        ("mallory", ""),
+        "an unverified address is not stored"
+    );
 
     // alice's own GitHub account, verified, does associate, case-insensitively
     let mut active: user::ActiveModel = alice.clone().into();
@@ -562,7 +593,8 @@ async fn state_checks() {
     assert_eq!(e.callback("github", "nobody", &q["state"], &mut jar).await.status(), StatusCode::BAD_GATEWAY);
     // Cancelled at the provider
     let q = e.start("github", None, &mut jar).await;
-    let res = e.get(&format!("/api/1/auth/social/complete/github/?error=access_denied&state={}", q["state"]), &mut jar).await;
+    let res =
+        e.get(&format!("/api/1/auth/social/complete/github/?error=access_denied&state={}", q["state"]), &mut jar).await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -591,7 +623,11 @@ async fn new_user_username_rules() {
 async fn unconfigured_and_unknown_providers_404() {
     let e = env_with(&[("SOCIAL_AUTH_GITLAB_SECRET", "")]).await;
     let mut jar = Jar::new();
-    for p in ["/api/1/auth/social/login/gitlab/", "/api/1/auth/social/login/nope/", "/api/1/auth/social/complete/gitlab/?code=c&state=s"] {
+    for p in [
+        "/api/1/auth/social/login/gitlab/",
+        "/api/1/auth/social/login/nope/",
+        "/api/1/auth/social/complete/gitlab/?code=c&state=s",
+    ] {
         assert_eq!(e.get(p, &mut jar).await.status(), StatusCode::NOT_FOUND, "{p}");
     }
     let res = e.get("/api/1/auth/social/login/github?next=/app", &mut jar).await;

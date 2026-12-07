@@ -113,7 +113,8 @@ struct Env {
 fn files(client_ca: &Ca, trusted: &Ca) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let (_, _, cert_pem, key_pem) = leaf(client_ca, &["tabby-web"], true);
-    let (ca_file, cert_file, key_file) = (dir.path().join("ca.pem"), dir.path().join("cert.pem"), dir.path().join("key.pem"));
+    let (ca_file, cert_file, key_file) =
+        (dir.path().join("ca.pem"), dir.path().join("cert.pem"), dir.path().join("key.pem"));
     std::fs::write(&ca_file, trusted.pem()).unwrap();
     std::fs::write(&cert_file, cert_pem).unwrap();
     std::fs::write(&key_file, key_pem).unwrap();
@@ -162,7 +163,11 @@ async fn choose(router: &axum::Router) -> (StatusCode, Value) {
 }
 
 async fn received(rx: &mut mpsc::UnboundedReceiver<String>) -> Option<Value> {
-    tokio::time::timeout(Duration::from_millis(500), rx.recv()).await.ok().flatten().map(|m| serde_json::from_str(&m).unwrap())
+    tokio::time::timeout(Duration::from_millis(500), rx.recv())
+        .await
+        .ok()
+        .flatten()
+        .map(|m| serde_json::from_str(&m).unwrap())
 }
 
 #[tokio::test]
@@ -177,7 +182,10 @@ async fn hands_out_a_token_the_gateway_received() {
     assert_eq!(token.len(), 64);
     assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
     assert_eq!(body["url"], "wss://localhost:1234/");
-    assert_eq!((body["host"].clone(), body["port"].clone(), body["admin_port"].clone()), ("localhost".into(), 1234.into(), port.into()));
+    assert_eq!(
+        (body["host"].clone(), body["port"].clone(), body["admin_port"].clone()),
+        ("localhost".into(), 1234.into(), port.into())
+    );
     assert_eq!((body["enabled"].clone(), body["secure"].clone()), (true.into(), true.into()));
     let msg = received(&mut rx).await.expect("gateway got nothing");
     assert_eq!(msg, serde_json::json!({ "_": "authorize-client", "token": token }));
@@ -244,7 +252,8 @@ async fn b13_a_silent_gateway_moves_on_to_the_next() {
     // A closed port fails fast, whatever the shuffle puts first
     let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
     let env = files(&clients, &pki);
-    let (router, _db) = app(&env, true, false, &[("localhost", hung), ("localhost", closed), ("localhost", good)]).await;
+    let (router, _db) =
+        app(&env, true, false, &[("localhost", hung), ("localhost", closed), ("localhost", good)]).await;
     let (status, body) = choose(&router).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["admin_port"], good);

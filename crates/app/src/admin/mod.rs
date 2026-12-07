@@ -116,9 +116,7 @@ fn Refused(message: String) -> impl IntoView {
 
 /// `2026-11-02T09:14:00.000000Z` → `2026-11-02 09:14`.
 pub fn short_time(t: &str) -> String {
-    t.get(..16)
-        .map(|s| s.replace('T', " "))
-        .unwrap_or_else(|| t.to_owned())
+    t.get(..16).map(|s| s.replace('T', " ")).unwrap_or_else(|| t.to_owned())
 }
 
 pub fn yes_no(b: bool) -> &'static str {
@@ -127,11 +125,7 @@ pub fn yes_no(b: bool) -> &'static str {
 
 /// Previous / next for paginated lists.
 #[component]
-pub fn Pager(
-    page: RwSignal<u32>,
-    #[prop(into)] pages: Signal<u32>,
-    #[prop(into)] total: Signal<u64>,
-) -> impl IntoView {
+pub fn Pager(page: RwSignal<u32>, #[prop(into)] pages: Signal<u32>, #[prop(into)] total: Signal<u64>) -> impl IntoView {
     view! {
         <div class="adm-pager">
             <span class="text-muted">{move || format!("{} total · page {} of {}", total.get(), page.get(), pages.get())}</span>

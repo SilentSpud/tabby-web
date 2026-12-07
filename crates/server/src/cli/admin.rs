@@ -550,8 +550,15 @@ async fn gateway(
                 return print_json(&p);
             }
             match &p.error {
-                None => println!("gateway {id} ({}:{}) answered in {} ms", p.gateway.host, p.gateway.admin_port, p.millis),
-                Some(e) => bail!("gateway {id} ({}:{}) failed after {} ms: {e}", p.gateway.host, p.gateway.admin_port, p.millis),
+                None => {
+                    println!("gateway {id} ({}:{}) answered in {} ms", p.gateway.host, p.gateway.admin_port, p.millis)
+                }
+                Some(e) => bail!(
+                    "gateway {id} ({}:{}) failed after {} ms: {e}",
+                    p.gateway.host,
+                    p.gateway.admin_port,
+                    p.millis
+                ),
             }
             return Ok(());
         }

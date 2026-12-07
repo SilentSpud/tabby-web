@@ -68,9 +68,7 @@ pub fn parse_bool(value: Option<&str>) -> bool {
 }
 
 fn parse_url(env: Env, name: &'static str) -> Result<Option<Url>, ConfigError> {
-    get(env, name)
-        .map(|v| Url::parse(&v).map_err(|e| ConfigError::Invalid { name, reason: e.to_string() }))
-        .transpose()
+    get(env, name).map(|v| Url::parse(&v).map_err(|e| ConfigError::Invalid { name, reason: e.to_string() })).transpose()
 }
 
 /// Accepts the `dj_database_url` forms Tabby's docs and compose files use and returns SeaORM's form.
@@ -102,7 +100,8 @@ impl Settings {
 
     pub fn from_env(env: Env) -> Result<Self, ConfigError> {
         let debug = parse_bool(get(env, "DEBUG").as_deref());
-        let database_url = translate_database_url(&get(env, "DATABASE_URL").ok_or(ConfigError::Missing("DATABASE_URL"))?)?;
+        let database_url =
+            translate_database_url(&get(env, "DATABASE_URL").ok_or(ConfigError::Missing("DATABASE_URL"))?)?;
         let port = match get(env, "PORT") {
             Some(p) => p.parse().map_err(|_| ConfigError::Invalid { name: "PORT", reason: p })?,
             None => 80,
@@ -134,7 +133,9 @@ impl Settings {
             }
         }
         let min_payment = match get(env, "GITHUB_SPONSORS_MIN_PAYMENT") {
-            Some(v) => Some(v.parse().map_err(|_| ConfigError::Invalid { name: "GITHUB_SPONSORS_MIN_PAYMENT", reason: v })?),
+            Some(v) => {
+                Some(v.parse().map_err(|_| ConfigError::Invalid { name: "GITHUB_SPONSORS_MIN_PAYMENT", reason: v })?)
+            }
             None => None,
         };
         let social = SOCIAL_KEYS
@@ -205,10 +206,12 @@ impl Settings {
         [&self.frontend_url, &self.backend_url]
             .into_iter()
             .flatten()
-            .filter_map(|u| u.host_str().map(|h| match u.port() {
-                Some(p) => format!("{h}:{p}"),
-                None => h.to_owned(),
-            }))
+            .filter_map(|u| {
+                u.host_str().map(|h| match u.port() {
+                    Some(p) => format!("{h}:{p}"),
+                    None => h.to_owned(),
+                })
+            })
             .collect()
     }
 
@@ -329,10 +332,19 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(s.cors_origins(), vec!["https://frontend.test"]);
-        assert_eq!(s.session_cookie(), CookiePolicy { domain: Some("frontend.test".into()), secure: true, same_site: None });
+        assert_eq!(
+            s.session_cookie(),
+            CookiePolicy { domain: Some("frontend.test".into()), secure: true, same_site: None }
+        );
         assert_eq!(s.redirect_hosts(), vec!["frontend.test", "api.test:8443"]);
         assert_eq!(s.login_redirect_url(), "https://frontend.test");
-        let s = settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k"), ("ALLOW_TABBY_SH_EMBED", "1"), ("FRONTEND_URL", "http://f.test")]).unwrap();
+        let s = settings(&[
+            ("DATABASE_URL", "sqlite://"),
+            ("SECRET_KEY", "k"),
+            ("ALLOW_TABBY_SH_EMBED", "1"),
+            ("FRONTEND_URL", "http://f.test"),
+        ])
+        .unwrap();
         assert_eq!(s.cors_origins(), vec!["http://f.test", "https://tabby.sh"]);
         assert!(!s.session_cookie().secure);
     }
@@ -348,7 +360,12 @@ mod tests {
 
     #[test]
     fn sponsors() {
-        let s = settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k"), ("GITHUB_ELIGIBLE_SPONSORSHIPS", "Eugeny, other")]).unwrap();
+        let s = settings(&[
+            ("DATABASE_URL", "sqlite://"),
+            ("SECRET_KEY", "k"),
+            ("GITHUB_ELIGIBLE_SPONSORSHIPS", "Eugeny, other"),
+        ])
+        .unwrap();
         assert_eq!(s.github_eligible_sponsorships, vec!["eugeny", "other"]);
         assert_eq!(s.github_sponsors_min_payment, None);
     }

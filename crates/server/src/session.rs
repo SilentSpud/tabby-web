@@ -127,10 +127,7 @@ async fn delete<C: ConnectionTrait>(db: &C, key: &str) -> Result<(), sea_orm::Db
 }
 
 pub async fn delete_expired<C: ConnectionTrait>(db: &C) -> Result<u64, sea_orm::DbErr> {
-    let res = session::Entity::delete_many()
-        .filter(session::Column::ExpiryDate.lt(util::now()))
-        .exec(db)
-        .await?;
+    let res = session::Entity::delete_many().filter(session::Column::ExpiryDate.lt(util::now())).exec(db).await?;
     Ok(res.rows_affected)
 }
 

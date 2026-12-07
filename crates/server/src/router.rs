@@ -18,9 +18,9 @@ pub fn build(state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), session::layer))
         .layer(from_fn_with_state(state.clone(), security::cors))
         .layer(from_fn(security::headers))
-        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request| {
-            tracing::debug_span!("request", method = %req.method(), uri = %redacted(req.uri()))
-        }))
+        .layer(TraceLayer::new_for_http().make_span_with(
+            |req: &Request| tracing::debug_span!("request", method = %req.method(), uri = %redacted(req.uri())),
+        ))
         .with_state(state)
 }
 

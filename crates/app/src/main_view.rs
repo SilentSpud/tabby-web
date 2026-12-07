@@ -128,9 +128,7 @@ fn terminal_effect(ctx: AppCtx, iframe: NodeRef<leptos::html::Iframe>) {
     Effect::new(move |_| {
         use crate::bridge;
         ctx.reload.track();
-        let (Some(el), Some(config), Some(version)) =
-            (iframe.get(), ctx.active_config(), ctx.version.get())
-        else {
+        let (Some(el), Some(config), Some(version)) = (iframe.get(), ctx.active_config(), ctx.version.get()) else {
             if iframe.get().is_some() {
                 ctx.show_app.set(false);
                 bridge::unload();
@@ -142,14 +140,7 @@ fn terminal_effect(ctx: AppCtx, iframe: NodeRef<leptos::html::Iframe>) {
             u.custom_connection_gateway
                 .clone()
                 .filter(|g| !g.is_empty())
-                .map(|g| {
-                    (
-                        g,
-                        u.custom_connection_gateway_token
-                            .clone()
-                            .unwrap_or_default(),
-                    )
-                })
+                .map(|g| (g, u.custom_connection_gateway_token.clone().unwrap_or_default()))
         });
         bridge::load(
             el,
@@ -188,9 +179,6 @@ fn register_bridge(ctx: AppCtx, upgrade_open: RwSignal<bool>) {
             }
             promise
         },
-        move |message| {
-            ctx.error
-                .set(Some(format!("Couldn't save the config: {message}")))
-        },
+        move |message| ctx.error.set(Some(format!("Couldn't save the config: {message}"))),
     );
 }

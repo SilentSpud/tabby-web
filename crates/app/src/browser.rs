@@ -23,10 +23,7 @@ pub fn logout() {
 #[cfg(feature = "hydrate")]
 fn cookie(name: &str) -> Option<String> {
     use wasm_bindgen::JsCast;
-    let doc = web_sys::window()?
-        .document()?
-        .dyn_into::<web_sys::HtmlDocument>()
-        .ok()?;
+    let doc = web_sys::window()?.document()?.dyn_into::<web_sys::HtmlDocument>().ok()?;
     doc.cookie().ok()?.split(';').find_map(|kv| {
         let (k, v) = kv.trim().split_once('=')?;
         (k == name).then(|| v.to_owned())
@@ -45,19 +42,13 @@ pub fn copy_to_clipboard(text: String) {
 #[cfg(feature = "hydrate")]
 fn storage(session: bool) -> Option<web_sys::Storage> {
     let w = web_sys::window()?;
-    if session {
-        w.session_storage().ok()?
-    } else {
-        w.local_storage().ok()?
-    }
+    if session { w.session_storage().ok()? } else { w.local_storage().ok()? }
 }
 
 /// Whether a storage key is set, as the old `window.localStorage['…']` checks did.
 pub fn flag(session: bool, key: &str) -> bool {
     #[cfg(feature = "hydrate")]
-    return storage(session)
-        .and_then(|s| s.get_item(key).ok().flatten())
-        .is_some();
+    return storage(session).and_then(|s| s.get_item(key).ok().flatten()).is_some();
     #[cfg(not(feature = "hydrate"))]
     {
         let _ = (session, key);

@@ -9,8 +9,8 @@ use serde_json::{Map, Value, json};
 
 use crate::audit::{self, Actor};
 use crate::config::GatewayTls;
-use crate::gateways::GatewayClient;
 use crate::entities::gateway;
+use crate::gateways::GatewayClient;
 use crate::{CoreError, CoreResult};
 
 #[derive(Clone, Debug, Serialize)]
@@ -87,7 +87,12 @@ pub struct ProbeResult {
 
 /// TLS and websocket handshake with the gateway's admin port, as `gateways/choose` does it, without issuing a
 /// client token. A failed probe is a result, not an error; both are audited.
-pub async fn probe_gateway(db: &DatabaseConnection, actor: &Actor, tls: &GatewayTls, id: i64) -> CoreResult<ProbeResult> {
+pub async fn probe_gateway(
+    db: &DatabaseConnection,
+    actor: &Actor,
+    tls: &GatewayTls,
+    id: i64,
+) -> CoreResult<ProbeResult> {
     let g = gateway::Entity::find_by_id(id).one(db).await?.ok_or(CoreError::NotFound)?;
     let started = Instant::now();
     let outcome = match GatewayClient::new(tls) {

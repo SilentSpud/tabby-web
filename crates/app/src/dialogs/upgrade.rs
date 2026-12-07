@@ -42,10 +42,7 @@ impl UpgradeAnswer {
         let pending = self.0.try_update_value(Option::take).flatten();
         #[cfg(feature = "hydrate")]
         if let Some(f) = pending {
-            let _ = f.call1(
-                &wasm_bindgen::JsValue::NULL,
-                &wasm_bindgen::JsValue::from_bool(skip),
-            );
+            let _ = f.call1(&wasm_bindgen::JsValue::NULL, &wasm_bindgen::JsValue::from_bool(skip));
         }
         #[cfg(not(feature = "hydrate"))]
         let _ = (pending, skip);
@@ -71,16 +68,9 @@ pub fn UpgradeDialog(open: RwSignal<bool>) -> impl IntoView {
         }
         open.set(false);
     };
-    let offers = move || {
-        ctx.offers
-            .with_value(|o| logic::raising_offers(ctx.limit.get(), o))
-    };
-    let github_link = move || {
-        ctx.github_login
-            && ctx
-                .user
-                .with(|u| u.as_ref().is_some_and(|u| u.github_username.is_none()))
-    };
+    let offers = move || ctx.offers.with_value(|o| logic::raising_offers(ctx.limit.get(), o));
+    let github_link =
+        move || ctx.github_login && ctx.user.with(|u| u.as_ref().is_some_and(|u| u.github_username.is_none()));
 
     view! {
         <Dialog open class="dlg-upgrade">

@@ -9,10 +9,7 @@ pub fn Audit() -> impl IntoView {
     let actor = RwSignal::new(String::new());
     let action = RwSignal::new(String::new());
     let page = RwSignal::new(1u32);
-    let list = Resource::new(
-        move || (actor.get(), action.get(), page.get()),
-        |(a, b, p)| admin::audit(a, b, p),
-    );
+    let list = Resource::new(move || (actor.get(), action.get(), page.get()), |(a, b, p)| admin::audit(a, b, p));
     view! {
         <header class="adm-header">
             <h3>"Audit"</h3>

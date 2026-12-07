@@ -69,7 +69,9 @@ fn failure(state: &AppState, backend: Backend, err: LoginError) -> Response {
         tracing::info!(provider = backend.name(), "social login refused: {err}");
     }
     let message = match &err {
-        LoginError::Provider(_) | LoginError::IdToken(_) => "The login provider could not be reached or sent an invalid response.".to_owned(),
+        LoginError::Provider(_) | LoginError::IdToken(_) => {
+            "The login provider could not be reached or sent an invalid response.".to_owned()
+        }
         LoginError::Db(_) => "A server error occurred.".to_owned(),
         other => {
             let mut m = other.to_string();

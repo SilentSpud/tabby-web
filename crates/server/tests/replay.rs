@@ -50,9 +50,7 @@ fn enabled() -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for entry in std::fs::read_dir(dir).unwrap() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
-        out.extend(
-            text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_owned),
-        );
+        out.extend(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_owned));
     }
     out
 }
@@ -83,8 +81,7 @@ fn sandbox() -> Sandbox {
     let file: Value =
         serde_json::from_str(&std::fs::read_to_string(fixtures().join("same-origin/app-dist-file.json")).unwrap())
             .unwrap();
-    std::fs::write(pkg.join("package.json"), serde_json::to_string_pretty(&file["response"]["body"]).unwrap())
-        .unwrap();
+    std::fs::write(pkg.join("package.json"), serde_json::to_string_pretty(&file["response"]["body"]).unwrap()).unwrap();
     let cert = dir.path().join("client.pem");
     std::fs::write(&cert, "not a real certificate").unwrap();
     Sandbox { frontend, storage, cert, _dir: dir }
@@ -221,16 +218,24 @@ fn request(variant: &str, req: &Value, jar: &BTreeMap<String, String>) -> Reques
     // The test client sends what a browser would: characters a URI can't hold, percent-encoded
     let path: String = substitute(req["path"].as_str().unwrap())
         .chars()
-        .map(|c| if c.is_ascii_graphic() && !"\\\"<>{}|^`".contains(c) { c.to_string() } else { format!("%{:02X}", c as u32) })
+        .map(|c| {
+            if c.is_ascii_graphic() && !"\\\"<>{}|^`".contains(c) {
+                c.to_string()
+            } else {
+                format!("%{:02X}", c as u32)
+            }
+        })
         .collect();
-    let mut builder = Request::builder()
-        .method(req["method"].as_str().unwrap())
-        .uri(&path)
-        .header(header::HOST, host(variant));
+    let mut builder =
+        Request::builder().method(req["method"].as_str().unwrap()).uri(&path).header(header::HOST, host(variant));
     let mut has_type = false;
     for (name, value) in req["headers"].as_object().into_iter().flatten() {
         let value = value.as_str().unwrap();
-        let value = if value == "<csrf-token>" { jar.get(csrf::COOKIE).cloned().unwrap_or_default() } else { substitute(value) };
+        let value = if value == "<csrf-token>" {
+            jar.get(csrf::COOKIE).cloned().unwrap_or_default()
+        } else {
+            substitute(value)
+        };
         has_type |= name.eq_ignore_ascii_case("content-type");
         builder = builder.header(name.as_str(), value);
     }

@@ -99,7 +99,11 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-pub(super) async fn start(oauth: &OAuth, backend: Backend, redirect_uri: &str) -> Result<(String, Pending), LoginError> {
+pub(super) async fn start(
+    oauth: &OAuth,
+    backend: Backend,
+    redirect_uri: &str,
+) -> Result<(String, Pending), LoginError> {
     let client_id = oauth.key(backend, "KEY")?;
     let state = random_string(32);
     let (authorize, scope, pkce, nonce) = match backend {
@@ -151,7 +155,9 @@ pub(super) async fn finish(
     let client_id = oauth.key(backend, "KEY")?;
     let secret = oauth.key(backend, "SECRET")?;
     let discovery = match backend {
-        Backend::AzureTenant | Backend::Auth0 | Backend::Oidc => Some(oauth.discover(&oidc_base(oauth, backend)?).await?),
+        Backend::AzureTenant | Backend::Auth0 | Backend::Oidc => {
+            Some(oauth.discover(&oidc_base(oauth, backend)?).await?)
+        }
         _ => None,
     };
     let token_url = match backend {
@@ -266,8 +272,7 @@ pub(super) async fn finish(
             if id_token.is_empty() {
                 return Err(LoginError::IdToken("the token response has no id_token".into()));
             }
-            let mut claims =
-                oauth.verify_id_token(&id_token, &discovery, &client_id, pending.nonce.as_deref()).await?;
+            let mut claims = oauth.verify_id_token(&id_token, &discovery, &client_id, pending.nonce.as_deref()).await?;
             let sub = s(&Value::Object(claims.clone()), "sub");
             if backend == Backend::Oidc
                 && let Some(url) = &discovery.userinfo_endpoint
@@ -360,6 +365,9 @@ mod tests {
     #[test]
     fn pkce() {
         // RFC 7636 appendix B
-        assert_eq!(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
     }
 }

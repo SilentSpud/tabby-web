@@ -25,7 +25,11 @@ impl MigrationTrait for Migration {
                 _ => "SELECT COUNT(*) AS n FROM django_migrations WHERE app = ? AND name = ?",
             };
             let row = conn
-                .query_one_raw(Statement::from_sql_and_values(backend, sql, [DJANGO_HEAD.0.into(), DJANGO_HEAD.1.into()]))
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend,
+                    sql,
+                    [DJANGO_HEAD.0.into(), DJANGO_HEAD.1.into()],
+                ))
                 .await?
                 .ok_or_else(|| DbErr::Custom("django_migrations count returned no row".into()))?;
             let applied: i64 = row.try_get("", "n")?;
@@ -39,7 +43,9 @@ impl MigrationTrait for Migration {
             return Ok(());
         }
         if manager.has_table("app_user").await? {
-            return Err(DbErr::Custom("app_user exists without django_migrations; refusing to guess its schema".into()));
+            return Err(DbErr::Custom(
+                "app_user exists without django_migrations; refusing to guess its schema".into(),
+            ));
         }
         let script = match manager.get_database_backend() {
             DbBackend::MySql => include_str!("sql/adopt_mysql.sql"),

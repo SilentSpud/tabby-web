@@ -33,19 +33,13 @@ impl AppCtx {
     pub fn new(s: SessionState) -> Self {
         let mut configs = s.configs;
         if s.user.is_none() && !s.versions.is_empty() {
-            configs.push(logic::new_temporary(
-                &configs,
-                s.versions.first().map(|v| v.version.as_str()),
-            ));
+            configs.push(logic::new_temporary(&configs, s.versions.first().map(|v| v.version.as_str())));
         }
         let active = logic::default_config(&configs, s.user.as_ref().and_then(|u| u.active_config));
         let choice = active
             .and_then(|id| configs.iter().find(|c| c.id == id))
             .map(|c| logic::resolve_version(c, &s.versions))
-            .unwrap_or(logic::VersionChoice {
-                version: None,
-                missing: None,
-            });
+            .unwrap_or(logic::VersionChoice { version: None, missing: None });
         AppCtx {
             user: RwSignal::new(s.user),
             configs: RwSignal::new(configs),
@@ -70,8 +64,7 @@ impl AppCtx {
 
     pub fn active_config(&self) -> Option<Config> {
         let id = self.active.get()?;
-        self.configs
-            .with(|c| c.iter().find(|c| c.id == id).cloned())
+        self.configs.with(|c| c.iter().find(|c| c.id == id).cloned())
     }
 
     fn fail(&self, e: ServerFnError) {
@@ -82,15 +75,10 @@ impl AppCtx {
     pub fn select(self, id: i64) {
         spawn_local(async move {
             bridge::flush().await;
-            let Some(config) = self
-                .configs
-                .with_untracked(|c| c.iter().find(|c| c.id == id).cloned())
-            else {
+            let Some(config) = self.configs.with_untracked(|c| c.iter().find(|c| c.id == id).cloned()) else {
                 return;
             };
-            let choice = self
-                .versions
-                .with_untracked(|v| logic::resolve_version(&config, v));
+            let choice = self.versions.with_untracked(|v| logic::resolve_version(&config, v));
             self.missing.set(choice.missing);
             self.version.set(choice.version);
             self.active.set(Some(id));
@@ -108,13 +96,10 @@ impl AppCtx {
 
     /// Records the config/version pair the terminal now runs, as the old `loadApp` PATCH did.
     pub fn record_selection(self, id: i64, version: String) {
-        let unchanged = self.configs.with_untracked(|c| {
-            c.iter()
-                .any(|c| c.id == id && c.last_used_with_version.as_deref() == Some(&version))
-        });
-        let active_already = self
-            .user
-            .with_untracked(|u| u.as_ref().is_some_and(|u| u.active_config == Some(id)));
+        let unchanged = self
+            .configs
+            .with_untracked(|c| c.iter().any(|c| c.id == id && c.last_used_with_version.as_deref() == Some(&version)));
+        let active_already = self.user.with_untracked(|u| u.as_ref().is_some_and(|u| u.active_config == Some(id)));
         if id < 0 || !self.logged_in() || (unchanged && active_already) {
             return;
         }
@@ -134,18 +119,14 @@ impl AppCtx {
     }
 
     fn replace_config(&self, saved: Config) {
-        self.configs
-            .update(|list| match list.iter_mut().find(|c| c.id == saved.id) {
-                Some(c) => *c = saved,
-                None => list.push(saved),
-            });
+        self.configs.update(|list| match list.iter_mut().find(|c| c.id == saved.id) {
+            Some(c) => *c = saved,
+            None => list.push(saved),
+        });
     }
 
     fn newest_version(&self) -> Option<String> {
-        self.version
-            .get_untracked()
-            .or_else(|| self.versions.with_untracked(|v| v.first().cloned()))
-            .map(|v| v.version)
+        self.version.get_untracked().or_else(|| self.versions.with_untracked(|v| v.first().cloned())).map(|v| v.version)
     }
 
     pub fn create(self) {
@@ -157,8 +138,7 @@ impl AppCtx {
                     Err(e) => return self.fail(e),
                 }
             } else {
-                self.configs
-                    .with_untracked(|c| logic::new_temporary(c, version.as_deref()))
+                self.configs.with_untracked(|c| logic::new_temporary(c, version.as_deref()))
             };
             let id = config.id;
             self.configs.update(|c| c.push(config));
@@ -180,9 +160,7 @@ impl AppCtx {
                     Err(e) => self.fail(e),
                 }
             } else {
-                let copy = self
-                    .configs
-                    .with_untracked(|c| logic::temporary_copy(&source, c));
+                let copy = self.configs.with_untracked(|c| logic::temporary_copy(&source, c));
                 bridge::copy_temporary_config(source.id, copy.id);
                 self.configs.update(|c| c.push(copy));
             }

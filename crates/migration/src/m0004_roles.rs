@@ -138,7 +138,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for table in [TabbyUserRole::Table.into_iden(), TabbyRoleRule::Table.into_iden(), TabbyRole::Table.into_iden()] {
+        for table in [TabbyUserRole::Table.into_iden(), TabbyRoleRule::Table.into_iden(), TabbyRole::Table.into_iden()]
+        {
             manager.drop_table(Table::drop().table(table).if_exists().to_owned()).await?;
         }
         Ok(())

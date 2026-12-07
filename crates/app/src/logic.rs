@@ -4,10 +4,7 @@ use crate::api::types::{Config, RoleOffer, UserUpdate, Version};
 /// Newest first; strings that aren't semver sort last, in their original order.
 pub fn sort_versions(versions: &mut [Version]) {
     versions.sort_by(|a, b| {
-        let (pa, pb) = (
-            semver::Version::parse(&a.version).ok(),
-            semver::Version::parse(&b.version).ok(),
-        );
+        let (pa, pb) = (semver::Version::parse(&a.version).ok(), semver::Version::parse(&b.version).ok());
         match (pa, pb) {
             (Some(a), Some(b)) => b.cmp(&a),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -26,27 +23,16 @@ pub struct VersionChoice {
 
 /// The config's own version if the server has it, else the newest, remembering what was missing (F1).
 pub fn resolve_version(config: &Config, versions: &[Version]) -> VersionChoice {
-    let wanted = config
-        .last_used_with_version
-        .as_deref()
-        .filter(|v| !v.is_empty());
+    let wanted = config.last_used_with_version.as_deref().filter(|v| !v.is_empty());
     match wanted.and_then(|w| versions.iter().find(|v| v.version == w)) {
-        Some(found) => VersionChoice {
-            version: Some(found.clone()),
-            missing: None,
-        },
-        None => VersionChoice {
-            version: versions.first().cloned(),
-            missing: wanted.map(str::to_owned),
-        },
+        Some(found) => VersionChoice { version: Some(found.clone()), missing: None },
+        None => VersionChoice { version: versions.first().cloned(), missing: wanted.map(str::to_owned) },
     }
 }
 
 /// The user's active config if it still exists, else the first one, else none (F4).
 pub fn default_config(configs: &[Config], active: Option<i64>) -> Option<i64> {
-    active
-        .filter(|id| configs.iter().any(|c| c.id == *id))
-        .or_else(|| configs.first().map(|c| c.id))
+    active.filter(|id| configs.iter().any(|c| c.id == *id)).or_else(|| configs.first().map(|c| c.id))
 }
 
 fn next_temporary_id(configs: &[Config]) -> i64 {
@@ -58,11 +44,7 @@ pub fn new_temporary(configs: &[Config], version: Option<&str>) -> Config {
     let n = configs.iter().filter(|c| c.is_temporary()).count();
     Config {
         id: next_temporary_id(configs),
-        name: if n == 0 {
-            "Temporary config".into()
-        } else {
-            format!("Temporary config {}", n + 1)
-        },
+        name: if n == 0 { "Temporary config".into() } else { format!("Temporary config {}", n + 1) },
         last_used_with_version: version.map(str::to_owned),
         created_at: String::new(),
         modified_at: String::new(),
@@ -71,11 +53,7 @@ pub fn new_temporary(configs: &[Config], version: Option<&str>) -> Config {
 
 /// An anonymous duplicate gets its own id and a distinct name (F10).
 pub fn temporary_copy(source: &Config, configs: &[Config]) -> Config {
-    Config {
-        id: next_temporary_id(configs),
-        name: format!("{} (copy)", source.name),
-        ..source.clone()
-    }
+    Config { id: next_temporary_id(configs), name: format!("{} (copy)", source.name), ..source.clone() }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,11 +89,7 @@ pub fn raising_offers(current: Option<u32>, offers: &[RoleOffer]) -> Vec<RoleOff
     let Some(current) = current else {
         return Vec::new();
     };
-    offers
-        .iter()
-        .filter(|o| o.max_connections.is_none_or(|m| m > current))
-        .cloned()
-        .collect()
+    offers.iter().filter(|o| o.max_connections.is_none_or(|m| m > current)).cloned().collect()
 }
 
 /// `"1 connection"`, `"unlimited connections"`.
@@ -142,33 +116,15 @@ mod tests {
     }
 
     fn ver(v: &str) -> Version {
-        Version {
-            version: v.into(),
-            plugins: vec![],
-        }
+        Version { version: v.into(), plugins: vec![] }
     }
 
     #[test]
     fn versions_sort_newest_first_semver_aware() {
-        let mut v = vec![
-            ver("1.0.9"),
-            ver("nightly"),
-            ver("1.0.200"),
-            ver("1.0.187-nightly.1"),
-            ver("1.0.187"),
-        ];
+        let mut v = vec![ver("1.0.9"), ver("nightly"), ver("1.0.200"), ver("1.0.187-nightly.1"), ver("1.0.187")];
         sort_versions(&mut v);
         let order: Vec<_> = v.iter().map(|v| v.version.as_str()).collect();
-        assert_eq!(
-            order,
-            [
-                "1.0.200",
-                "1.0.187",
-                "1.0.187-nightly.1",
-                "1.0.9",
-                "nightly"
-            ]
-        );
+        assert_eq!(order, ["1.0.200", "1.0.187", "1.0.187-nightly.1", "1.0.9", "nightly"]);
     }
 
     #[test]
@@ -190,20 +146,11 @@ mod tests {
     #[test]
     fn f4_default_config_never_panics() {
         assert_eq!(default_config(&[], Some(3)), None);
-        assert_eq!(
-            default_config(&[cfg(1, None), cfg(2, None)], Some(2)),
-            Some(2)
-        );
-        assert_eq!(
-            default_config(&[cfg(1, None), cfg(2, None)], Some(9)),
-            Some(1)
-        );
+        assert_eq!(default_config(&[cfg(1, None), cfg(2, None)], Some(2)), Some(2));
+        assert_eq!(default_config(&[cfg(1, None), cfg(2, None)], Some(9)), Some(1));
         assert_eq!(after_delete(&[], Some(1), true), AfterDelete::CreateNew);
         assert_eq!(after_delete(&[], Some(1), false), AfterDelete::Nothing);
-        assert_eq!(
-            after_delete(&[cfg(4, None)], Some(1), true),
-            AfterDelete::Select(4)
-        );
+        assert_eq!(after_delete(&[cfg(4, None)], Some(1), true), AfterDelete::Select(4));
     }
 
     #[test]
@@ -221,10 +168,7 @@ mod tests {
 
     #[test]
     fn f9_gateway_off_clears_both_fields() {
-        assert_eq!(
-            gateway_update(false, "wss://gw", "secret"),
-            UserUpdate::default()
-        );
+        assert_eq!(gateway_update(false, "wss://gw", "secret"), UserUpdate::default());
         assert_eq!(gateway_update(true, "  ", "secret"), UserUpdate::default());
         let on = gateway_update(true, " wss://gw ", "");
         assert_eq!(on.custom_connection_gateway.as_deref(), Some("wss://gw"));
@@ -239,15 +183,8 @@ mod tests {
             upgrade_text: String::new(),
             upgrade_url: None,
         };
-        let offers = [
-            offer("same", Some(3)),
-            offer("more", Some(10)),
-            offer("unlimited", None),
-        ];
-        let names: Vec<_> = raising_offers(Some(3), &offers)
-            .into_iter()
-            .map(|o| o.name)
-            .collect();
+        let offers = [offer("same", Some(3)), offer("more", Some(10)), offer("unlimited", None)];
+        let names: Vec<_> = raising_offers(Some(3), &offers).into_iter().map(|o| o.name).collect();
         assert_eq!(names, ["more", "unlimited"]);
         assert!(raising_offers(None, &offers).is_empty());
         assert_eq!(limit_text(Some(1)), "1 connection");

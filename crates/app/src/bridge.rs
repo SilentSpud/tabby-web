@@ -65,13 +65,10 @@ mod imp {
         fn attempt(f: Box<dyn FnOnce(TabbyBridge)>, left: u32) {
             match get() {
                 Some(b) => f(b),
-                None if left > 0 => leptos::prelude::set_timeout(
-                    move || attempt(f, left - 1),
-                    std::time::Duration::from_millis(50),
-                ),
-                None => leptos::logging::warn!(
-                    "window.tabbyBridge never appeared; is /bridge/bridge.js served?"
-                ),
+                None if left > 0 => {
+                    leptos::prelude::set_timeout(move || attempt(f, left - 1), std::time::Duration::from_millis(50))
+                }
+                None => leptos::logging::warn!("window.tabbyBridge never appeared; is /bridge/bridge.js served?"),
             }
         }
         attempt(Box::new(f), 200)
@@ -88,14 +85,7 @@ mod imp {
             set(&o, "configId", args.config_id as f64);
             set(&o, "temporary", args.temporary);
             set(&o, "version", args.version.as_str());
-            set(
-                &o,
-                "plugins",
-                args.plugins
-                    .iter()
-                    .map(|p| JsValue::from_str(p))
-                    .collect::<Array>(),
-            );
+            set(&o, "plugins", args.plugins.iter().map(|p| JsValue::from_str(p)).collect::<Array>());
             set(&o, "distUrl", super::DIST_URL);
             let gateway = match &args.gateway {
                 Some((url, token)) => {
@@ -107,13 +97,7 @@ mod imp {
                 None => JsValue::NULL,
             };
             set(&o, "gateway", gateway);
-            set(
-                &o,
-                "connectionLimit",
-                args.connection_limit
-                    .map(|n| JsValue::from(n as f64))
-                    .unwrap_or(JsValue::NULL),
-            );
+            set(&o, "connectionLimit", args.connection_limit.map(|n| JsValue::from(n as f64)).unwrap_or(JsValue::NULL));
             let _ = b.load(&o);
         });
     }

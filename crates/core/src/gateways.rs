@@ -85,9 +85,9 @@ impl GatewayClient {
     pub fn new(settings: &GatewayTls) -> anyhow::Result<Self> {
         let builder = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions()?;
         let builder = if settings.insecure {
-            builder.dangerous().with_custom_certificate_verifier(Arc::new(AcceptAny(
-                provider().signature_verification_algorithms,
-            )))
+            builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(AcceptAny(provider().signature_verification_algorithms)))
         } else if let Some(ca) = &settings.ca {
             let mut roots = RootCertStore::empty();
             for cert in CertificateDer::pem_file_iter(ca)? {
@@ -170,7 +170,9 @@ pub async fn choose_from(client: &GatewayClient, gateways: Vec<gateway::Model>) 
     for gw in gateways {
         match client.authorize_client(&gw).await {
             Ok(auth_token) => return Ok(Chosen { gateway: gw, auth_token }),
-            Err(e) => tracing::warn!(gateway = gw.id, host = %gw.host, port = gw.admin_port, "gateway unavailable: {e:#}"),
+            Err(e) => {
+                tracing::warn!(gateway = gw.id, host = %gw.host, port = gw.admin_port, "gateway unavailable: {e:#}")
+            }
         }
     }
     Err(CoreError::Unavailable(NO_GATEWAYS.to_owned()))

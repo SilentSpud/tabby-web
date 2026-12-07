@@ -58,17 +58,9 @@ pub fn router(opts: UiOptions) -> Router {
         .with_state(state)
 }
 
-async fn guard_server_fns(
-    State(trusted): State<Arc<Vec<String>>>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn guard_server_fns(State(trusted): State<Arc<Vec<String>>>, req: Request, next: Next) -> Response {
     if req.uri().path().starts_with("/_sf/") && !same_origin(req.headers(), &trusted) {
-        return (
-            StatusCode::FORBIDDEN,
-            "Cross-origin server function call refused",
-        )
-            .into_response();
+        return (StatusCode::FORBIDDEN, "Cross-origin server function call refused").into_response();
     }
     next.run(req).await
 }
@@ -107,49 +99,21 @@ mod tests {
 
     #[test]
     fn sec_fetch_site_decides_when_present() {
-        assert!(same_origin(
-            &headers(&[("sec-fetch-site", "same-origin")]),
-            &[]
-        ));
+        assert!(same_origin(&headers(&[("sec-fetch-site", "same-origin")]), &[]));
         assert!(!same_origin(
-            &headers(&[
-                ("sec-fetch-site", "same-site"),
-                ("origin", "https://a"),
-                ("host", "a")
-            ]),
+            &headers(&[("sec-fetch-site", "same-site"), ("origin", "https://a"), ("host", "a")]),
             &[]
         ));
-        assert!(!same_origin(
-            &headers(&[("sec-fetch-site", "cross-site")]),
-            &[]
-        ));
+        assert!(!same_origin(&headers(&[("sec-fetch-site", "cross-site")]), &[]));
     }
 
     #[test]
     fn origin_must_match_host_or_trusted() {
-        assert!(same_origin(
-            &headers(&[
-                ("origin", "https://tabby.lan:9090"),
-                ("host", "tabby.lan:9090")
-            ]),
-            &[]
-        ));
-        assert!(!same_origin(
-            &headers(&[("origin", "https://evil.example"), ("host", "tabby.lan")]),
-            &[]
-        ));
-        assert!(!same_origin(
-            &headers(&[("origin", "null"), ("host", "tabby.lan")]),
-            &[]
-        ));
+        assert!(same_origin(&headers(&[("origin", "https://tabby.lan:9090"), ("host", "tabby.lan:9090")]), &[]));
+        assert!(!same_origin(&headers(&[("origin", "https://evil.example"), ("host", "tabby.lan")]), &[]));
+        assert!(!same_origin(&headers(&[("origin", "null"), ("host", "tabby.lan")]), &[]));
         let trusted = ["https://tabby.example.com/".to_owned()];
-        assert!(same_origin(
-            &headers(&[
-                ("origin", "https://tabby.example.com"),
-                ("host", "backend:80")
-            ]),
-            &trusted
-        ));
+        assert!(same_origin(&headers(&[("origin", "https://tabby.example.com"), ("host", "backend:80")]), &trusted));
     }
 
     #[test]

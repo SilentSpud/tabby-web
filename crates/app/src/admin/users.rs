@@ -62,18 +62,9 @@ pub fn Users() -> impl IntoView {
 #[component]
 pub fn UserDetail() -> impl IntoView {
     let params = use_params_map();
-    let id = move || {
-        params
-            .read()
-            .get("id")
-            .and_then(|s| s.parse::<i64>().ok())
-            .unwrap_or(0)
-    };
+    let id = move || params.read().get("id").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
     let refresh = RwSignal::new(0u32);
-    let detail = Resource::new(
-        move || (id(), refresh.get()),
-        |(id, _)| admin::user_detail(id),
-    );
+    let detail = Resource::new(move || (id(), refresh.get()), |(id, _)| admin::user_detail(id));
     view! {
         <Transition>
             {move || Suspend::new(async move {
@@ -96,9 +87,7 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
     let deleted = RwSignal::new(false);
     let username = d.user.username.clone();
 
-    let run = move |fut: std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<(), ServerFnError>>>,
-    >| {
+    let run = move |fut: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ServerFnError>>>>| {
         spawn_local(async move {
             match fut.await {
                 Ok(()) => {
@@ -109,47 +98,27 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
             }
         });
     };
-    let flag = move |patch: AdminUserPatch| {
-        run(Box::pin(async move {
-            admin::update_user(id, patch).await.map(|_| ())
-        }))
-    };
+    let flag =
+        move |patch: AdminUserPatch| run(Box::pin(async move { admin::update_user(id, patch).await.map(|_| ()) }));
     let toggles = [
         (
             "Active",
             d.user.is_active,
             false,
-            AdminUserPatch {
-                is_active: Some(!d.user.is_active),
-                ..Default::default()
-            },
+            AdminUserPatch { is_active: Some(!d.user.is_active), ..Default::default() },
         ),
-        (
-            "Staff",
-            d.user.is_staff,
-            true,
-            AdminUserPatch {
-                is_staff: Some(!d.user.is_staff),
-                ..Default::default()
-            },
-        ),
+        ("Staff", d.user.is_staff, true, AdminUserPatch { is_staff: Some(!d.user.is_staff), ..Default::default() }),
         (
             "Superuser",
             d.user.is_superuser,
             true,
-            AdminUserPatch {
-                is_superuser: Some(!d.user.is_superuser),
-                ..Default::default()
-            },
+            AdminUserPatch { is_superuser: Some(!d.user.is_superuser), ..Default::default() },
         ),
         (
             "Force pro (legacy)",
             d.user.force_pro,
             false,
-            AdminUserPatch {
-                force_pro: Some(!d.user.force_pro),
-                ..Default::default()
-            },
+            AdminUserPatch { force_pro: Some(!d.user.force_pro), ..Default::default() },
         ),
     ];
 

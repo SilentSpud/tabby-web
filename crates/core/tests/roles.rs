@@ -92,23 +92,36 @@ async fn exercise(url: &str) {
     let r = roles::resolve_with(&db, &sponsors, Some(&plain)).await.unwrap();
     assert_eq!(r.connection_limit, Some(3));
     assert!(r.allows_another(2) && !r.allows_another(3));
-    assert_eq!(roles::upgrade_options(&db, &r).await.unwrap().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Sponsor"]);
+    assert_eq!(
+        roles::upgrade_options(&db, &r).await.unwrap().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        ["Sponsor"]
+    );
     let r = roles::resolve_with(&db, &sponsors, Some(&pro)).await.unwrap();
     assert_eq!((names(&r), r.connection_limit), (vec!["Everyone", "Unlimited"], None));
     assert_eq!(r.roles[1].reasons, [Reason::Grant { granted_by: roles::FORCE_PRO_GRANTOR.into() }]);
 
     // Staff and OIDC group rules; the most generous limit wins
-    let ops = roles::create(&db, RoleFields { name: "Ops".into(), max_connections: Some(10), ..Default::default() }).await.unwrap();
+    let ops = roles::create(&db, RoleFields { name: "Ops".into(), max_connections: Some(10), ..Default::default() })
+        .await
+        .unwrap();
     assert!(!ops.is_default);
     let staff_rule = roles::add_rule(&db, ops.id, RuleKind::Staff).await.unwrap();
-    let power = roles::create(&db, RoleFields { name: "Power".into(), max_connections: Some(20), ..Default::default() }).await.unwrap();
-    roles::add_rule(&db, power.id, RuleKind::OidcGroup { provider: "oidc".into(), group: "power".into() }).await.unwrap();
+    let power =
+        roles::create(&db, RoleFields { name: "Power".into(), max_connections: Some(20), ..Default::default() })
+            .await
+            .unwrap();
+    roles::add_rule(&db, power.id, RuleKind::OidcGroup { provider: "oidc".into(), group: "power".into() })
+        .await
+        .unwrap();
     link(&db, staff.id, "oidc", serde_json::json!({ "groups": ["power", "other"] })).await;
     link(&db, plain.id, "oidc", serde_json::json!({ "groups": ["other"] })).await;
     let r = roles::resolve_with(&db, &sponsors, Some(&staff)).await.unwrap();
     assert_eq!((names(&r), r.connection_limit), (vec!["Everyone", "Ops", "Power"], Some(20)));
     assert_eq!(r.roles[1].reasons, [Reason::Rule(staff_rule.clone())]);
-    let preview = roles::preview(&db, &sponsors, &RuleKind::OidcGroup { provider: "oidc".into(), group: "power".into() }).await.unwrap();
+    let preview =
+        roles::preview(&db, &sponsors, &RuleKind::OidcGroup { provider: "oidc".into(), group: "power".into() })
+            .await
+            .unwrap();
     assert_eq!(preview.iter().map(|u| u.id).collect::<Vec<_>>(), [staff.id]);
 
     // Grants
@@ -133,7 +146,8 @@ async fn exercise(url: &str) {
         Err(CoreError::Invalid(_))
     ));
     assert!(matches!(
-        roles::create(&db, RoleFields { name: "X".into(), upgrade_url: "javascript:x".into(), ..Default::default() }).await,
+        roles::create(&db, RoleFields { name: "X".into(), upgrade_url: "javascript:x".into(), ..Default::default() })
+            .await,
         Err(CoreError::Invalid(_))
     ));
 

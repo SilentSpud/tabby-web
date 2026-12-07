@@ -156,11 +156,16 @@ async fn admin_toggle_writes_an_audit_row() {
     let bob = user::Entity::find_by_id(bob.id).one(&e.db).await.unwrap().unwrap();
     assert!(!bob.is_active);
 
-    let (status, body) = server_fn(&e.app, "/_sf/admin/audit", "actor=alice&action=user.&page=1", &Who::Session(&key), "same-origin").await;
+    let (status, body) =
+        server_fn(&e.app, "/_sf/admin/audit", "actor=alice&action=user.&page=1", &Who::Session(&key), "same-origin")
+            .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let page: Value = serde_json::from_str(&body).unwrap();
     let row = &page["items"][0];
-    assert_eq!((row["action"].as_str(), row["target_id"].as_str()), (Some("user.update"), Some(bob.id.to_string().as_str())));
+    assert_eq!(
+        (row["action"].as_str(), row["target_id"].as_str()),
+        (Some("user.update"), Some(bob.id.to_string().as_str()))
+    );
     assert_eq!(row["detail"]["is_active"], json!({"old": true, "new": false}));
 }
 
@@ -179,16 +184,20 @@ async fn b15_settings_disconnects_any_login_but_the_last() {
     assert!(!html.contains("gho_secret"), "extra_data never reaches the page");
 
     // Someone else's link is reported like a missing one
-    let (status, _) = server_fn(&e.app, "/_sf/disconnect_social", &format!("id={bobs}"), &Who::Session(&key), "same-origin").await;
+    let (status, _) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={bobs}"), &Who::Session(&key), "same-origin").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body) = server_fn(&e.app, "/_sf/disconnect_social", &format!("id={gh}"), &Who::Session(&key), "same-origin").await;
+    let (status, body) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={gh}"), &Who::Session(&key), "same-origin").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let left: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(left, json!([{"id": google, "provider": "google-oauth2", "label": "alice@gmail"}]));
-    let (status, body) = server_fn(&e.app, "/_sf/disconnect_social", &format!("id={google}"), &Who::Session(&key), "same-origin").await;
+    let (status, body) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={google}"), &Who::Session(&key), "same-origin").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("last way to log in"), "{body}");
     // The sync token alone can't do it either
-    let (status, _) = server_fn(&e.app, "/_sf/disconnect_social", &format!("id={google}"), &Who::Token(ALICE), "same-origin").await;
+    let (status, _) =
+        server_fn(&e.app, "/_sf/disconnect_social", &format!("id={google}"), &Who::Token(ALICE), "same-origin").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }

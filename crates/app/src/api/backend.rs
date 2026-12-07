@@ -421,7 +421,13 @@ impl Backend {
     }
 
     /// `params` is JSON as typed in the form.
-    pub async fn admin_add_rule(&self, viewer: &Viewer, role_id: i64, kind: String, params: String) -> BResult<RoleRule> {
+    pub async fn admin_add_rule(
+        &self,
+        viewer: &Viewer,
+        role_id: i64,
+        kind: String,
+        params: String,
+    ) -> BResult<RoleRule> {
         let (_, actor) = self.superuser(viewer).await?;
         let kind = rule_kind(&kind, &params)?;
         Ok(role_rule(admin::add_role_rule(&self.db, &actor, role_id, kind).await?))
@@ -553,7 +559,12 @@ impl Backend {
         logic::sort_versions(&mut list);
         Ok(list
             .into_iter()
-            .map(|v| AdminVersion { version: v.version, plugins: v.plugins.len() as u32, size: None, installed_at: None })
+            .map(|v| AdminVersion {
+                version: v.version,
+                plugins: v.plugins.len() as u32,
+                size: None,
+                installed_at: None,
+            })
             .collect())
     }
 
@@ -578,7 +589,8 @@ impl Backend {
             jobs.all.insert(job.id, job.clone());
             job
         };
-        let (db, storage, catalog, jobs) = (self.db.clone(), self.storage.clone(), self.catalog.clone(), self.jobs.clone());
+        let (db, storage, catalog, jobs) =
+            (self.db.clone(), self.storage.clone(), self.catalog.clone(), self.jobs.clone());
         let registry = self.settings.npm_registry.clone();
         let id = job.id;
         tokio::spawn(async move {
@@ -587,7 +599,9 @@ impl Backend {
                 Ok(()) => {
                     catalog.invalidate().await;
                     let detail = json!({"version": version});
-                    if let Err(e) = audit::record(&db, &actor, "version.install", "version", Some(version.clone()), detail).await {
+                    if let Err(e) =
+                        audit::record(&db, &actor, "version.install", "version", Some(version.clone()), detail).await
+                    {
                         tracing::error!("auditing version.install: {e}");
                     }
                     (JobState::Done, "Installed".to_owned())
@@ -618,18 +632,29 @@ impl Backend {
             return Err(BackendError::not_found());
         }
         self.catalog.invalidate().await;
-        audit::record(&self.db, &actor, "version.remove", "version", Some(version.clone()), json!({"version": version}))
-            .await?;
+        audit::record(
+            &self.db,
+            &actor,
+            "version.remove",
+            "version",
+            Some(version.clone()),
+            json!({"version": version}),
+        )
+        .await?;
         Ok(())
     }
 
     /// Newest first. `actor` is a username or `cli`; `action` an exact name or a prefix ending in `.`.
-    pub async fn admin_audit(&self, viewer: &Viewer, actor: String, action: String, page: u32) -> BResult<Page<AuditEntry>> {
+    pub async fn admin_audit(
+        &self,
+        viewer: &Viewer,
+        actor: String,
+        action: String,
+        page: u32,
+    ) -> BResult<Page<AuditEntry>> {
         self.actor(viewer).await?;
-        let mut filter = AuditFilter {
-            action: Some(action.trim().to_owned()).filter(|a| !a.is_empty()),
-            ..Default::default()
-        };
+        let mut filter =
+            AuditFilter { action: Some(action.trim().to_owned()).filter(|a| !a.is_empty()), ..Default::default() };
         match actor.trim() {
             "" => {}
             "cli" => filter.actor_kind = Some(ActorKind::Cli),
@@ -708,7 +733,8 @@ fn rule_kind(kind: &str, params: &str) -> BResult<RuleKind> {
     let mut v: Value = if params.trim().is_empty() {
         json!({})
     } else {
-        serde_json::from_str(params).map_err(|e| BackendError::new(400, format!("Parameters aren't valid JSON: {e}")))?
+        serde_json::from_str(params)
+            .map_err(|e| BackendError::new(400, format!("Parameters aren't valid JSON: {e}")))?
     };
     let o = v.as_object_mut().ok_or_else(|| BackendError::new(400, "Parameters must be a JSON object."))?;
     o.insert("kind".into(), Value::String(kind.trim().to_owned()));

@@ -21,14 +21,9 @@ pub fn Gateways() -> impl IntoView {
         }
         Err(e) => error.set(Some(api::error_text(&e))),
     };
-    let save = move |g: GatewayInput| {
-        spawn_local(async move { done(admin::save_gateway(g).await.map(|_| ())) })
-    };
+    let save = move |g: GatewayInput| spawn_local(async move { done(admin::save_gateway(g).await.map(|_| ())) });
     let add = move |_| {
-        let (Ok(p), Ok(a)) = (
-            port.get_untracked().trim().parse(),
-            admin_port.get_untracked().trim().parse(),
-        ) else {
+        let (Ok(p), Ok(a)) = (port.get_untracked().trim().parse(), admin_port.get_untracked().trim().parse()) else {
             return error.set(Some("Ports are numbers from 1 to 65535.".into()));
         };
         save(GatewayInput {

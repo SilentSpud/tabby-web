@@ -26,7 +26,9 @@ pub async fn complete(db: &DatabaseConnection, id: &Identity, current: Option<i6
                 txn.commit().await?;
                 return Ok(user);
             }
-            Err(LoginError::Db(e)) if attempt == 0 && matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
+            Err(LoginError::Db(e))
+                if attempt == 0 && matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) =>
+            {
                 txn.rollback().await?;
             }
             Err(e) => {
@@ -137,10 +139,7 @@ async fn by_verified_email<C: ConnectionTrait>(db: &C, id: &Identity) -> Result<
 
 /// social_core's `clean_username`: ASCII only, then `[\w.@+-]`.
 fn clean_username(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || "_.@+-".contains(*c))
-        .take(USERNAME_MAX)
-        .collect()
+    raw.chars().filter(|c| c.is_ascii_alphanumeric() || "_.@+-".contains(*c)).take(USERNAME_MAX).collect()
 }
 
 async fn username_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<bool, DbErr> {

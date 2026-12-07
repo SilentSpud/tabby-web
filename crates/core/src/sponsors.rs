@@ -151,7 +151,11 @@ pub async fn check<C: ConnectionTrait>(db: &C, user: &user::Model) -> CoreResult
     check_with(db, Sponsors::shared(), user).await
 }
 
-pub async fn check_with<C: ConnectionTrait>(db: &C, sponsors: &Sponsors, user: &user::Model) -> CoreResult<SponsorStatus> {
+pub async fn check_with<C: ConnectionTrait>(
+    db: &C,
+    sponsors: &Sponsors,
+    user: &user::Model,
+) -> CoreResult<SponsorStatus> {
     let resolution = roles::resolve_with(db, sponsors, Some(user)).await?;
     let github_username = github_links(db, user.id).await?.into_iter().next().and_then(|l| l.login);
     Ok(SponsorStatus {

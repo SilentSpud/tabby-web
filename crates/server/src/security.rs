@@ -34,7 +34,8 @@ pub async fn cors(State(state): State<AppState>, req: Request, next: Next) -> Re
         return next.run(req).await;
     };
     let origin = HeaderValue::from_str(&origin).expect("allowed origins are valid header values");
-    let preflight = req.method() == Method::OPTIONS && req.headers().contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+    let preflight =
+        req.method() == Method::OPTIONS && req.headers().contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
     let mut res = if preflight {
         let mut res = Response::new(Body::empty());
         *res.status_mut() = StatusCode::OK;

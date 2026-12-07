@@ -23,17 +23,9 @@ pub fn SettingsDialog(open: RwSignal<bool>) -> impl IntoView {
 fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
     let ctx = expect_context::<AppCtx>();
     let user = ctx.user.get_untracked().unwrap_or_default();
-    let gateway_on = RwSignal::new(
-        user.custom_connection_gateway
-            .as_deref()
-            .is_some_and(|g| !g.is_empty()),
-    );
+    let gateway_on = RwSignal::new(user.custom_connection_gateway.as_deref().is_some_and(|g| !g.is_empty()));
     let address = RwSignal::new(user.custom_connection_gateway.clone().unwrap_or_default());
-    let token = RwSignal::new(
-        user.custom_connection_gateway_token
-            .clone()
-            .unwrap_or_default(),
-    );
+    let token = RwSignal::new(user.custom_connection_gateway_token.clone().unwrap_or_default());
     let sync_token = RwSignal::new(user.config_sync_token.clone());
     let has_github = move || ctx.links.with(|l| l.iter().any(|l| l.provider == "github"));
     let error = RwSignal::new(None::<String>);
@@ -56,23 +48,15 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
         });
     };
     let apply = move |_| {
-        let update = logic::gateway_update(
-            gateway_on.get_untracked(),
-            &address.get_untracked(),
-            &token.get_untracked(),
-        );
+        let update =
+            logic::gateway_update(gateway_on.get_untracked(), &address.get_untracked(), &token.get_untracked());
         spawn_local(async move {
             match api::update_user(update).await {
                 Ok(saved) => {
                     let gateway_changed = ctx.user.with_untracked(|u| {
                         u.as_ref().is_none_or(|u| {
-                            (
-                                &u.custom_connection_gateway,
-                                &u.custom_connection_gateway_token,
-                            ) != (
-                                &saved.custom_connection_gateway,
-                                &saved.custom_connection_gateway_token,
-                            )
+                            (&u.custom_connection_gateway, &u.custom_connection_gateway_token)
+                                != (&saved.custom_connection_gateway, &saved.custom_connection_gateway_token)
                         })
                     });
                     ctx.user.set(Some(saved));

@@ -5,7 +5,8 @@ use serde_json::Value;
 use super::{LoginError, OAuth};
 
 /// Leaves `:` and `/` alone so the GitHub URL stays byte-identical to the one social_core built.
-const QUERY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~').remove(b':').remove(b'/');
+const QUERY: &AsciiSet =
+    &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~').remove(b':').remove(b'/');
 
 pub fn with_query(base: &str, params: &[(&str, &str)]) -> String {
     let query: Vec<String> = params
@@ -37,10 +38,8 @@ impl OAuth {
             .await
             .map_err(|e| LoginError::Provider(format!("{}: {}", describe(url), e.without_url())))?;
         let status = res.status();
-        let body: Value = res
-            .json()
-            .await
-            .map_err(|_| LoginError::Provider(format!("{}: {status}, not JSON", describe(url))))?;
+        let body: Value =
+            res.json().await.map_err(|_| LoginError::Provider(format!("{}: {status}, not JSON", describe(url))))?;
         if !status.is_success() {
             let code = body.get("error").and_then(Value::as_str).unwrap_or_default();
             return Err(LoginError::Provider(format!("{}: {status} {code}", describe(url))));

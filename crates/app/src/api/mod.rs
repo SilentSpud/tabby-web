@@ -16,8 +16,8 @@ mod ctx {
 
     /// The backend and the session viewer, from the context `server::router` provides.
     pub fn get() -> Result<(Arc<Backend>, Viewer), ServerFnError> {
-        let backend = use_context::<Arc<Backend>>()
-            .ok_or_else(|| ServerFnError::new("backend missing from context"))?;
+        let backend =
+            use_context::<Arc<Backend>>().ok_or_else(|| ServerFnError::new("backend missing from context"))?;
         let viewer = use_context::<http::request::Parts>()
             .and_then(|p| p.extensions.get::<Viewer>().copied())
             .unwrap_or_default();
@@ -27,10 +27,7 @@ mod ctx {
     /// Carries the backend's status onto the response, for server-function calls and SSR alike.
     pub fn err(e: BackendError) -> ServerFnError {
         if let Some(res) = use_context::<leptos_axum::ResponseOptions>() {
-            res.set_status(
-                http::StatusCode::from_u16(e.status)
-                    .unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR),
-            );
+            res.set_status(http::StatusCode::from_u16(e.status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR));
         }
         ServerFnError::ServerError(e.message)
     }
@@ -51,9 +48,7 @@ pub async fn get_session_state() -> Result<SessionState, ServerFnError> {
     // A signed-in user always has a config once a version exists (the old ConfigService did this on load)
     if state.user.is_some() && state.configs.is_empty() && !state.versions.is_empty() {
         let newest = state.versions.first().map(|v| v.version.clone());
-        state
-            .configs
-            .push(b.create_config(&v, newest).await.map_err(ctx::err)?);
+        state.configs.push(b.create_config(&v, newest).await.map_err(ctx::err)?);
     }
     Ok(state)
 }
@@ -162,9 +157,7 @@ pub mod admin {
     #[server(prefix = "/_sf/admin", endpoint = "delete_social")]
     pub async fn delete_social(user_id: i64, social_id: i64) -> Result<(), ServerFnError> {
         let (b, v) = ctx::get()?;
-        b.admin_delete_social(&v, user_id, social_id)
-            .await
-            .map_err(ctx::err)
+        b.admin_delete_social(&v, user_id, social_id).await.map_err(ctx::err)
     }
 
     #[server(prefix = "/_sf/admin", endpoint = "delete_config")]
@@ -192,15 +185,9 @@ pub mod admin {
     }
 
     #[server(prefix = "/_sf/admin", endpoint = "add_rule")]
-    pub async fn add_rule(
-        role_id: i64,
-        kind: String,
-        params: String,
-    ) -> Result<RoleRule, ServerFnError> {
+    pub async fn add_rule(role_id: i64, kind: String, params: String) -> Result<RoleRule, ServerFnError> {
         let (b, v) = ctx::get()?;
-        b.admin_add_rule(&v, role_id, kind, params)
-            .await
-            .map_err(ctx::err)
+        b.admin_add_rule(&v, role_id, kind, params).await.map_err(ctx::err)
     }
 
     #[server(prefix = "/_sf/admin", endpoint = "remove_rule")]
@@ -212,9 +199,7 @@ pub mod admin {
     #[server(prefix = "/_sf/admin", endpoint = "preview_rule")]
     pub async fn preview_rule(kind: String, params: String) -> Result<Vec<String>, ServerFnError> {
         let (b, v) = ctx::get()?;
-        b.admin_preview_rule(&v, kind, params)
-            .await
-            .map_err(ctx::err)
+        b.admin_preview_rule(&v, kind, params).await.map_err(ctx::err)
     }
 
     #[server(prefix = "/_sf/admin", endpoint = "grant")]
@@ -290,14 +275,8 @@ pub mod admin {
     }
 
     #[server(prefix = "/_sf/admin", endpoint = "audit")]
-    pub async fn audit(
-        actor: String,
-        action: String,
-        page: u32,
-    ) -> Result<Page<AuditEntry>, ServerFnError> {
+    pub async fn audit(actor: String, action: String, page: u32) -> Result<Page<AuditEntry>, ServerFnError> {
         let (b, v) = ctx::get()?;
-        b.admin_audit(&v, actor, action, page)
-            .await
-            .map_err(ctx::err)
+        b.admin_audit(&v, actor, action, page).await.map_err(ctx::err)
     }
 }

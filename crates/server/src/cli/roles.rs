@@ -81,7 +81,9 @@ pub enum RuleCommand {
         #[command(subcommand)]
         kind: RuleSpec,
     },
-    Rm { id: i64 },
+    Rm {
+        id: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -144,16 +146,29 @@ pub async fn startup(conn: &DatabaseConnection, settings: &Settings) {
 pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
     let Command::Role { cmd } = cmd;
     let conn = db::connect(&settings.database_url).await?;
-    roles::seed_from_settings(&conn, &settings).await.map_err(explain).context("is the database migrated? run `tabby migrate`")?;
+    roles::seed_from_settings(&conn, &settings)
+        .await
+        .map_err(explain)
+        .context("is the database migrated? run `tabby migrate`")?;
     let actor = Actor::cli();
     match cmd {
         RoleCommand::List => list(&conn).await?,
         RoleCommand::Add { name, max_connections, default, description, upgrade_text, upgrade_url } => {
-            let fields = RoleFields { name, description, max_connections, upgrade_text, upgrade_url, is_default: default };
+            let fields =
+                RoleFields { name, description, max_connections, upgrade_text, upgrade_url, is_default: default };
             let role = admin::add_role(&conn, &actor, fields).await.map_err(explain)?;
             println!("added role {} ({})", role.name, limit(role.max_connections));
         }
-        RoleCommand::Edit { name, rename, max_connections, unlimited, default, description, upgrade_text, upgrade_url } => {
+        RoleCommand::Edit {
+            name,
+            rename,
+            max_connections,
+            unlimited,
+            default,
+            description,
+            upgrade_text,
+            upgrade_url,
+        } => {
             let role = roles::find(&conn, &name).await.map_err(|e| not_found(e, "role", &name))?;
             let fields = RoleFields {
                 name: rename.unwrap_or(role.name),
@@ -181,11 +196,15 @@ pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
             println!("added rule {} to {}: {}", rule.id, r.name, rule.kind.describe());
         }
         RoleCommand::Rule { cmd: RuleCommand::Rm { id } } => {
-            let rule = admin::remove_role_rule(&conn, &actor, id).await.map_err(|e| not_found(e, "rule", &id.to_string()))?;
+            let rule =
+                admin::remove_role_rule(&conn, &actor, id).await.map_err(|e| not_found(e, "rule", &id.to_string()))?;
             println!("removed rule {id}: {}", rule.kind.describe());
         }
         RoleCommand::Grant { user, role } => {
-            let (u, r) = (find_user(&conn, &user).await?, roles::find(&conn, &role).await.map_err(|e| not_found(e, "role", &role))?);
+            let (u, r) = (
+                find_user(&conn, &user).await?,
+                roles::find(&conn, &role).await.map_err(|e| not_found(e, "role", &role))?,
+            );
             if admin::grant_role(&conn, &actor, u.id, r.id).await.map_err(explain)? {
                 println!("granted {} to {}", r.name, u.username);
             } else {
@@ -193,7 +212,10 @@ pub async fn run(cmd: Command, settings: Settings) -> anyhow::Result<()> {
             }
         }
         RoleCommand::Revoke { user, role } => {
-            let (u, r) = (find_user(&conn, &user).await?, roles::find(&conn, &role).await.map_err(|e| not_found(e, "role", &role))?);
+            let (u, r) = (
+                find_user(&conn, &user).await?,
+                roles::find(&conn, &role).await.map_err(|e| not_found(e, "role", &role))?,
+            );
             if admin::revoke_role(&conn, &actor, u.id, r.id).await.map_err(explain)? {
                 println!("revoked {} from {}", r.name, u.username);
             } else {

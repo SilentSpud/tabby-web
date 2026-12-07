@@ -14,15 +14,10 @@ pub fn ConfigDialog(open: RwSignal<bool>) -> impl IntoView {
         open.set(false);
     };
     let active_name = move || ctx.active_config().map(|c| c.name).unwrap_or_default();
-    let version_label =
-        Signal::derive(move || ctx.version.get().map(|v| v.version).unwrap_or_default());
+    let version_label = Signal::derive(move || ctx.version.get().map(|v| v.version).unwrap_or_default());
     let others = move || {
         let active = ctx.active.get();
-        ctx.configs
-            .get()
-            .into_iter()
-            .filter(|c| Some(c.id) != active)
-            .collect::<Vec<_>>()
+        ctx.configs.get().into_iter().filter(|c| Some(c.id) != active).collect::<Vec<_>>()
     };
 
     view! {

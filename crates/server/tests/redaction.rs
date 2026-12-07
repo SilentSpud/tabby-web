@@ -43,4 +43,3 @@ async fn b11_query_token_redacted_from_logs() {
     assert!(logs.contains("auth_token=[redacted]"), "request not logged: {logs}");
     assert!(!logs.contains(ALICE), "token in logs: {logs}");
 }
-

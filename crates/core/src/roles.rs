@@ -86,9 +86,15 @@ pub mod grant {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RuleKind {
     /// A recurring sponsorship of one of `accounts` at `min_monthly_usd` or more, judged per sponsorship (B7).
-    GithubSponsor { accounts: Vec<String>, min_monthly_usd: u32 },
+    GithubSponsor {
+        accounts: Vec<String>,
+        min_monthly_usd: u32,
+    },
     /// `group` in the `groups` the login stored in `extra_data` for `provider`.
-    OidcGroup { provider: String, group: String },
+    OidcGroup {
+        provider: String,
+        group: String,
+    },
     Staff,
     LoggedIn,
 }
@@ -135,11 +141,8 @@ impl RuleKind {
     pub fn normalized(self) -> CoreResult<Self> {
         match self {
             RuleKind::GithubSponsor { accounts, min_monthly_usd } => {
-                let accounts: Vec<String> = accounts
-                    .iter()
-                    .map(|a| a.trim().to_ascii_lowercase())
-                    .filter(|a| !a.is_empty())
-                    .collect();
+                let accounts: Vec<String> =
+                    accounts.iter().map(|a| a.trim().to_ascii_lowercase()).filter(|a| !a.is_empty()).collect();
                 if accounts.is_empty() {
                     return Err(CoreError::field("accounts", "Name at least one GitHub account."));
                 }
@@ -242,7 +245,8 @@ fn rules_of(rows: Vec<rule::Model>) -> CoreResult<Vec<Rule>> {
 }
 
 pub async fn list<C: ConnectionTrait>(db: &C) -> CoreResult<Vec<RoleInfo>> {
-    let roles = role::Entity::find().order_by_desc(role::Column::IsDefault).order_by_asc(role::Column::Name).all(db).await?;
+    let roles =
+        role::Entity::find().order_by_desc(role::Column::IsDefault).order_by_asc(role::Column::Name).all(db).await?;
     let mut rules: BTreeMap<i64, Vec<Rule>> = BTreeMap::new();
     for r in rules_of(rule::Entity::find().order_by_asc(rule::Column::Id).all(db).await?)? {
         rules.entry(r.role_id).or_default().push(r);
@@ -276,7 +280,9 @@ fn validate(fields: &RoleFields) -> CoreResult<()> {
     if url.chars().count() > 500 {
         return Err(CoreError::field("upgrade_url", "Ensure this field has no more than 500 characters."));
     }
-    if !url.is_empty() && !matches!(url::Url::parse(url).map(|u| u.scheme().to_owned()).as_deref(), Ok("http" | "https")) {
+    if !url.is_empty()
+        && !matches!(url::Url::parse(url).map(|u| u.scheme().to_owned()).as_deref(), Ok("http" | "https"))
+    {
         return Err(CoreError::field("upgrade_url", "Enter a valid http(s) URL."));
     }
     Ok(())
@@ -327,7 +333,11 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(db: &C, fields: RoleF
 }
 
 /// Replaces a role's fields. Unsetting `is_default` is refused: make another role the default instead.
-pub async fn update<C: ConnectionTrait + TransactionTrait>(db: &C, id: i64, fields: RoleFields) -> CoreResult<role::Model> {
+pub async fn update<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    id: i64,
+    fields: RoleFields,
+) -> CoreResult<role::Model> {
     validate(&fields)?;
     let txn = db.begin().await?;
     let current = role::Entity::find_by_id(id).one(&txn).await?.ok_or(CoreError::NotFound)?;
@@ -424,10 +434,9 @@ impl Subject<'_> {
             RuleKind::OidcGroup { provider, group } => {
                 self.groups.get(provider).is_some_and(|gs| gs.iter().any(|g| g == group))
             }
-            RuleKind::GithubSponsor { accounts, min_monthly_usd } => self
-                .sponsorships
-                .as_ref()
-                .is_some_and(|s| sponsors::qualifies(s, accounts, *min_monthly_usd)),
+            RuleKind::GithubSponsor { accounts, min_monthly_usd } => {
+                self.sponsorships.as_ref().is_some_and(|s| sponsors::qualifies(s, accounts, *min_monthly_usd))
+            }
         }
     }
 }
@@ -437,9 +446,7 @@ async fn groups<C: ConnectionTrait>(db: &C, user_id: i64) -> CoreResult<BTreeMap
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in social_auth::Entity::find().filter(social_auth::Column::UserId.eq(user_id)).all(db).await? {
         if let Some(Value::Array(gs)) = row.extra().get("groups") {
-            out.entry(row.provider.clone())
-                .or_default()
-                .extend(gs.iter().filter_map(Value::as_str).map(str::to_owned));
+            out.entry(row.provider.clone()).or_default().extend(gs.iter().filter_map(Value::as_str).map(str::to_owned));
         }
     }
     Ok(out)
@@ -450,8 +457,13 @@ pub async fn resolve<C: ConnectionTrait>(db: &C, user: Option<&user::Model>) -> 
     resolve_with(db, Sponsors::shared(), user).await
 }
 
-pub async fn resolve_with<C: ConnectionTrait>(db: &C, sponsors: &Sponsors, user: Option<&user::Model>) -> CoreResult<Resolution> {
-    let roles = role::Entity::find().order_by_desc(role::Column::IsDefault).order_by_asc(role::Column::Name).all(db).await?;
+pub async fn resolve_with<C: ConnectionTrait>(
+    db: &C,
+    sponsors: &Sponsors,
+    user: Option<&user::Model>,
+) -> CoreResult<Resolution> {
+    let roles =
+        role::Entity::find().order_by_desc(role::Column::IsDefault).order_by_asc(role::Column::Name).all(db).await?;
     let mut held: BTreeMap<i64, Vec<Reason>> = BTreeMap::new();
     let mut is_sponsor = false;
     for r in roles.iter().filter(|r| r.is_default) {
@@ -521,7 +533,11 @@ pub async fn preview<C: ConnectionTrait>(db: &C, sponsors: &Sponsors, kind: &Rul
     for user in users.order_by_asc(user::Column::Username).all(db).await? {
         let subject = Subject {
             user: &user,
-            groups: if matches!(kind, RuleKind::OidcGroup { .. }) { groups(db, user.id).await? } else { BTreeMap::new() },
+            groups: if matches!(kind, RuleKind::OidcGroup { .. }) {
+                groups(db, user.id).await?
+            } else {
+                BTreeMap::new()
+            },
             sponsorships: if matches!(kind, RuleKind::GithubSponsor { .. }) {
                 Some(sponsors.sponsorships(db, user.id).await?)
             } else {
