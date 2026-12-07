@@ -3,16 +3,84 @@
   "title": "next sends users to any host after login",
   "reproduced": false,
   "observed": {
-    "request": {
-      "method": "GET",
-      "path": "/api/1/auth/social/login/github/?next=https%3A%2F%2Fevil.test%2Flanding"
-    },
-    "final_status": 302,
-    "final_location": "/"
+    "request": "GET /api/1/auth/social/login/github/?next=<next>, then the GitHub login",
+    "cases": [
+      {
+        "variant": "tabby-bugs",
+        "next": "https://evil.test/x",
+        "final_status": 302,
+        "final_location": "/",
+        "leaves_site": false,
+        "expected_location": "/"
+      },
+      {
+        "variant": "tabby-bugs",
+        "next": "//evil.test/x",
+        "final_status": 302,
+        "final_location": "/",
+        "leaves_site": false,
+        "expected_location": "/"
+      },
+      {
+        "variant": "tabby-bugs",
+        "next": "///evil.test/x",
+        "final_status": 302,
+        "final_location": "/",
+        "leaves_site": false,
+        "expected_location": "/"
+      },
+      {
+        "variant": "tabby-bugs",
+        "next": "http://tabby-bugs@evil.test/x",
+        "final_status": 302,
+        "final_location": "/",
+        "leaves_site": false,
+        "expected_location": "/"
+      },
+      {
+        "variant": "tabby-bugs",
+        "next": "/\\evil.test/x",
+        "final_status": 302,
+        "final_location": "/%5Cevil.test/x",
+        "leaves_site": false,
+        "expected_location": "/"
+      },
+      {
+        "variant": "tabby-bugs",
+        "next": "\\evil.test/x",
+        "final_status": 302,
+        "final_location": "/?next=%5Cevil.test/x",
+        "leaves_site": false,
+        "expected_location": "/"
+      },
+      {
+        "variant": "tabby-bugs",
+        "next": "https:evil.test/x",
+        "final_status": 302,
+        "final_location": "/?next=https%3Aevil.test/x",
+        "leaves_site": false,
+        "expected_location": "/"
+      },
+      {
+        "variant": "tabby-bugs",
+        "next": "/app",
+        "final_status": 302,
+        "final_location": "/app",
+        "leaves_site": false,
+        "expected_location": "/app"
+      },
+      {
+        "variant": "tabby-split",
+        "next": "https://frontend.test/app",
+        "final_status": 302,
+        "final_location": "https://frontend.test",
+        "leaves_site": false,
+        "expected_location": "https://frontend.test/app"
+      }
+    ]
   },
   "expected": {
-    "final_location": "/",
-    "rule": "next only if relative or on FRONTEND_URL/BACKEND_URL hosts"
+    "rule": "next is used only if it is a path starting with one '/', not '//', with no backslash anywhere, or an absolute http(s) URL whose host is this server, FRONTEND_URL or BACKEND_URL. Anything else falls back to LOGIN_REDIRECT_URL. Compare each case's final_location with expected_location"
   },
-  "note": "Not a bug: social_core's sanitize_redirect compares hosts literally, so ALLOWED_REDIRECT_HOSTS = ['*'] allows no extra host at all. Rust keeps the same rule: relative paths and this server's own host"
+  "note": "Not a bug: social_core's sanitize_redirect compares hosts literally, so ALLOWED_REDIRECT_HOSTS = ['*'] allows no extra host at all. Three host-less payloads do pass that check (/\\evil, \\evil, https:evil); Django's redirect then percent-encodes them into a path or query string. A Rust port copying only the host check would let them through, hence the stricter rule"
 }

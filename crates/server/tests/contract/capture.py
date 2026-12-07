@@ -455,16 +455,40 @@ def bugs():
          "debug_page": debug_page, "lists_urlconf": "URLconf" in text},
         {"status": 404, "rule": "DEBUG parses 1/true/yes/on only; no debug page for DEBUG=False"})
 
-    # B3: open redirect after login
-    c = Client("tabby-bugs")
-    r = github_login(BUGS, c, "frank", next_url="https://evil.test/landing")
-    loc = r.header("location")
-    bug("B3", "next sends users to any host after login", (loc or "").startswith("https://evil.test"),
-        {"request": {"method": "GET", "path": "/api/1/auth/social/login/github/?next=https%3A%2F%2Fevil.test%2Flanding"},
-         "final_status": r.status, "final_location": loc},
-        {"final_location": "/", "rule": "next only if relative or on FRONTEND_URL/BACKEND_URL hosts"},
+    # B3: open redirect after login. Each payload is a known way past a naive host check
+    payloads = [
+        ("tabby-bugs", "https://evil.test/x", "/"),
+        ("tabby-bugs", "//evil.test/x", "/"),
+        ("tabby-bugs", "///evil.test/x", "/"),
+        ("tabby-bugs", "http://tabby-bugs@evil.test/x", "/"),
+        # These three pass social_core's check; only Django's redirect encoding keeps them on the site
+        ("tabby-bugs", "/\\evil.test/x", "/"),
+        ("tabby-bugs", "\\evil.test/x", "/"),
+        ("tabby-bugs", "https:evil.test/x", "/"),
+        ("tabby-bugs", "/app", "/app"),
+        # social_core rejects the frontend's own host on split deployments; Rust allows it
+        ("tabby-split", "https://frontend.test/app", "https://frontend.test/app"),
+    ]
+    cases = []
+    escaped = False
+    for host, nxt, expected in payloads:
+        r = github_login(Variant(host, host, ""), Client(host), "frank", next_url=nxt)
+        loc = r.header("location") or ""
+        # How a browser resolves it: backslashes count as slashes in http(s) URLs
+        target = urlsplit(loc.replace("\\", "/")).netloc
+        leaves = target not in ("", host, "frontend.test")
+        escaped |= leaves
+        cases.append({"variant": host, "next": nxt, "final_status": r.status, "final_location": loc,
+                      "leaves_site": leaves, "expected_location": expected})
+    bug("B3", "next sends users to any host after login", escaped,
+        {"request": "GET /api/1/auth/social/login/github/?next=<next>, then the GitHub login", "cases": cases},
+        {"rule": "next is used only if it is a path starting with one '/', not '//', with no backslash anywhere, "
+                 "or an absolute http(s) URL whose host is this server, FRONTEND_URL or BACKEND_URL. Anything "
+                 "else falls back to LOGIN_REDIRECT_URL. Compare each case's final_location with expected_location"},
         note="Not a bug: social_core's sanitize_redirect compares hosts literally, so ALLOWED_REDIRECT_HOSTS = ['*'] "
-             "allows no extra host at all. Rust keeps the same rule: relative paths and this server's own host")
+             "allows no extra host at all. Three host-less payloads do pass that check (/\\evil, \\evil, "
+             "https:evil); Django's redirect then percent-encodes them into a path or query string. A Rust port "
+             "copying only the host check would let them through, hence the stricter rule")
 
     # B4: gateway certificate never verified
     r1 = Client("tabby-gw").request("POST", "/api/1/gateways/choose", json_body={})
@@ -602,7 +626,7 @@ def bugs():
     # B13: no timeout on a silent gateway
     try:
         r = Client("tabby-gw-hang").request("POST", "/api/1/gateways/choose", json_body={}, timeout=45)
-        outcome = {"status": r.status, "seconds": round(r.elapsed, 1)}
+        outcome = {"status": r.status, "seconds": round(r.elapsed)}
     except Exception as e:  # noqa: BLE001 - the failure mode is the observation
         outcome = {"error": type(e).__name__, "detail": str(e)[:200]}
     slow = "error" in outcome or outcome.get("seconds", 0) > 10 or outcome.get("status") == 500
