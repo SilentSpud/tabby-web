@@ -8,7 +8,8 @@
     "watch": "bun build src/bridge.ts src/terminal.ts src/demo.ts --outdir ../public/bridge --format esm --target browser --sourcemap=linked --watch",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "test:look": "bun look/capture.ts"
+    "test:look": "bun look/capture.ts",
+    "test:e2e": "bun e2e/run.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
