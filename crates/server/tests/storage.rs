@@ -102,6 +102,28 @@ async fn b5_sync_token_read_only_and_unique() {
 }
 
 #[tokio::test]
+async fn b6_active_config_must_be_owned() {
+    let env = env().await;
+    let bug = fixture("bugs/B6.json");
+    let expected = bug["expected"]["status"].as_u64().unwrap();
+    let mut body = bug["observed"]["body"].clone();
+    body["active_config"] = bug["observed"]["request"]["body"]["active_config"].clone();
+    body["config_sync_token"] = json!(BOB);
+
+    let (status, _, res) = call(&env.app, "PUT", "/api/1/user", Some(BOB), Some(body.clone())).await;
+    assert_eq!(u64::from(status.as_u16()), expected);
+    assert_eq!(json(&res), json!({"active_config": ["Invalid pk \"1\" - object does not exist."]}));
+    let bob = user::Entity::find_by_id(2).one(&env.db).await.unwrap().unwrap();
+    assert_eq!(bob.active_config_id, None);
+
+    // His own config (id 3) is fine
+    body["active_config"] = json!(3);
+    let (status, _, res) = call(&env.app, "PUT", "/api/1/user", Some(BOB), Some(body)).await;
+    assert_eq!(status, 200);
+    assert_eq!(json(&res)["active_config"], 3);
+}
+
+#[tokio::test]
 async fn versions_list() {
     let env = env().await;
     let (status, headers, body) = call(&env.app, "GET", "/api/1/versions", None, None).await;

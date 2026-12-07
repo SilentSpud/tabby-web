@@ -50,8 +50,9 @@ pub async fn update_profile(
             );
         }
     }
+    // Another user's config is reported exactly like a missing one (B6)
     if let Some(Some(id)) = update.active_config {
-        let owned = config::Entity::find_by_id(id).one(db).await?;
+        let owned = config::Entity::find_by_id(id).filter(config::Column::UserId.eq(user.id)).one(db).await?;
         if owned.is_none() {
             errors.insert("active_config".to_owned(), vec![format!("Invalid pk \"{id}\" - object does not exist.")]);
         }

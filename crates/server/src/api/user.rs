@@ -1,4 +1,5 @@
-//! `/api/1/user`: the caller's profile. `config_sync_token` is read-only (B5).
+//! `/api/1/user`: the caller's profile. `config_sync_token` is read-only (B5); `active_config` must be the
+//! caller's own (B6).
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
