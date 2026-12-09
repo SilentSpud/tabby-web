@@ -1,6 +1,10 @@
 name: CI
 on: [push, pull_request]
 
+# Build and test only: no job needs to write to the repository
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # leptos_config reads it at compile time
