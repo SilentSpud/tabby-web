@@ -74,16 +74,12 @@ async function main (): Promise<void> {
       const socket = c.createSocket()
       return {
         version: c.getAppVersion(),
-        dist: c.getDistURL(),
-        plugins: c.getPluginsToLoad(),
         config: typeof await c.loadConfig(),
         socket: ['connect', 'write', 'close'].every(k => typeof socket[k] === 'function') &&
           ['connect$', 'data$', 'error$', 'close$'].every(k => typeof socket[k]?.subscribe === 'function'),
       }
     })
-    check(contract.version === VERSION, `getAppVersion() is the installed ${VERSION}`)
-    check(contract.dist === '/app-dist', 'getDistURL()')
-    check(contract.plugins[0] === 'tabby-core' && !contract.plugins.includes('tabby-web-container'), 'getPluginsToLoad() core first, container left out')
+    check(contract.version === VERSION, `getAppVersion() is the bundled ${VERSION}`)
     check(contract.config === 'string', 'loadConfig() returns text')
     check(contract.socket, 'createSocket() has the SocketProxy shape')
     // A mapping, since Tabby reads it back on the next load; no trailing newline, as the API trims like DRF did

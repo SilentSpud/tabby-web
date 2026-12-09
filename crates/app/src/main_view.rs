@@ -7,7 +7,7 @@ use crate::dialogs::{config::ConfigDialog, settings::SettingsDialog, upgrade::Up
 use crate::state::AppCtx;
 use crate::ui::{ErrorLine, Fa, Icon};
 
-const VERSIONS_HELP: &str = "https://github.com/SilentSpud/tabby-web#adding-tabby-app-versions";
+const VERSIONS_HELP: &str = "https://github.com/SilentSpud/tabby-web#building-the-tabby-app";
 
 #[component]
 pub fn MainView() -> impl IntoView {
@@ -93,7 +93,7 @@ fn Main(state: SessionState) -> impl IntoView {
                     <div class="alert alert-warning">
                         <Fa i=Icon::Warning />
                         <div>
-                            "You haven't added any Tabby versions, see here "
+                            "This server was built without the Tabby app, see here "
                             <a href=VERSIONS_HELP target="_blank" rel="noopener">"for instructions"</a>
                             "."
                         </div>
@@ -148,7 +148,6 @@ fn terminal_effect(ctx: AppCtx, iframe: NodeRef<leptos::html::Iframe>) {
                 config_id: config.id,
                 temporary: config.is_temporary(),
                 version: version.version.clone(),
-                plugins: version.plugins.clone(),
                 gateway,
                 connection_limit: ctx.limit.get_untracked(),
             },

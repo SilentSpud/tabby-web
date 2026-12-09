@@ -17,16 +17,13 @@ pub struct Load {
     pub config_id: i64,
     pub temporary: bool,
     pub version: String,
-    pub plugins: Vec<String>,
     pub gateway: Option<(String, String)>,
     pub connection_limit: Option<u32>,
 }
 
-pub const DIST_URL: &str = "/app-dist";
-
 #[cfg(feature = "hydrate")]
 mod imp {
-    use js_sys::{Array, Function, Object, Promise, Reflect};
+    use js_sys::{Function, Object, Promise, Reflect};
     use wasm_bindgen::prelude::*;
 
     use super::{Load, SocketInfo};
@@ -85,8 +82,6 @@ mod imp {
             set(&o, "configId", args.config_id as f64);
             set(&o, "temporary", args.temporary);
             set(&o, "version", args.version.as_str());
-            set(&o, "plugins", args.plugins.iter().map(|p| JsValue::from_str(p)).collect::<Array>());
-            set(&o, "distUrl", super::DIST_URL);
             let gateway = match &args.gateway {
                 Some((url, token)) => {
                     let g = Object::new();

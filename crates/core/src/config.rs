@@ -34,8 +34,6 @@ pub struct Settings {
     pub backend_url: Option<Url>,
     pub cors_extra_url: Option<Url>,
     pub session_cookie_domain: Option<String>,
-    pub app_dist_storage: String,
-    pub npm_registry: String,
     pub frontend_build_dir: PathBuf,
     /// Every `SOCIAL_AUTH_*` variable, keyed without the prefix (`GITHUB_KEY`, `OIDC_OIDC_ENDPOINT`, ...).
     pub social: BTreeMap<String, String>,
@@ -141,11 +139,13 @@ impl Settings {
             .iter()
             .filter_map(|k| get(env, &format!("SOCIAL_AUTH_{k}")).map(|v| ((*k).to_owned(), v)))
             .collect();
-        // ALLOW_TABBY_SH_EMBED: this fork is a separate app, so tabby.sh is never trusted
-        let ignored = ["GA_ID", "GA_DOMAIN", "DOCKERIZE_ARGS", "ALLOW_TABBY_SH_EMBED"]
-            .into_iter()
-            .filter(|k| get(env, k).is_some())
-            .collect();
+        // ALLOW_TABBY_SH_EMBED: this fork is a separate app, so tabby.sh is never trusted.
+        // APP_DIST_STORAGE, NPM_REGISTRY: the server serves the Tabby app it was built with (`webapp/`).
+        let ignored =
+            ["GA_ID", "GA_DOMAIN", "DOCKERIZE_ARGS", "ALLOW_TABBY_SH_EMBED", "APP_DIST_STORAGE", "NPM_REGISTRY"]
+                .into_iter()
+                .filter(|k| get(env, k).is_some())
+                .collect();
         Ok(Settings {
             database_url,
             port,
@@ -155,11 +155,6 @@ impl Settings {
             backend_url: parse_url(env, "BACKEND_URL")?,
             cors_extra_url: parse_url(env, "CORS_EXTRA_URL")?,
             session_cookie_domain: get(env, "SESSION_COOKIE_DOMAIN"),
-            app_dist_storage: get(env, "APP_DIST_STORAGE").unwrap_or_else(|| "file://./app-dist".to_owned()),
-            npm_registry: get(env, "NPM_REGISTRY")
-                .unwrap_or_else(|| "https://registry.npmjs.org".to_owned())
-                .trim_end_matches('/')
-                .to_owned(),
             frontend_build_dir: get(env, "FRONTEND_BUILD_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("target/site")),

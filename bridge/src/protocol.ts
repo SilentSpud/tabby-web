@@ -9,7 +9,7 @@ export interface SocketOptions {
   port: number
 }
 
-// What Tabby's `web/polyfills.ts` SocketProxy calls on the object `createSocket()` returns.
+// What the app's web platform (webapp/src/platform/backend.ts) calls on the object `createSocket()` returns.
 export interface TabbySocket {
   connect$: Emitter<void>
   data$: Emitter<Uint8Array>
@@ -25,8 +25,6 @@ export interface TabbyConnector {
   loadConfig: () => Promise<string>
   saveConfig: (content: string) => Promise<void>
   getAppVersion: () => string
-  getDistURL: () => string
-  getPluginsToLoad: () => string[]
   createSocket: () => TabbySocket
 }
 
@@ -39,20 +37,3 @@ export type ServiceMessage =
   | { _: 'connected' }
   | { _: 'error', details?: string }
   | { _: string, [k: string]: unknown }
-
-const LOAD_ORDER = [
-  'tabby-core',
-  'tabby-settings',
-  'tabby-terminal',
-  'tabby-ssh',
-  'tabby-community-color-schemes',
-  'tabby-web',
-]
-
-// Core plugins first in a fixed order, then the rest as the server listed them.
-export function orderPlugins (plugins: readonly string[]): string[] {
-  return [
-    ...LOAD_ORDER.filter(x => plugins.includes(x)),
-    ...plugins.filter(x => !LOAD_ORDER.includes(x)),
-  ]
-}

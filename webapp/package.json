@@ -1,0 +1,13 @@
+{
+  "name": "tabby-webapp",
+  "private": true,
+  "description": "The Tabby app for this server: the fork's Solid UI (vendor/tabby) on the web platform",
+  "type": "module",
+  "scripts": {
+    "setup": "bun scripts/setup.mjs",
+    "build": "bun scripts/setup.mjs && bun scripts/run.mjs vite build",
+    "dev": "bun scripts/setup.mjs && bun scripts/run.mjs vite build --watch --mode development",
+    "typecheck": "bun scripts/setup.mjs && bun scripts/run.mjs tsc -p tsconfig.json --noEmit",
+    "test": "bun scripts/setup.mjs && bun scripts/run.mjs vitest run"
+  }
+}

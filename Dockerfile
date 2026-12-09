@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Everything but the bundle step runs on the build host: the site is arch-independent and the server
-# cross-compiles, so an arm64 image never compiles under QEMU.
+# Everything but the runtime image runs on the build host: the bridge, the Tabby app and the site are
+# arch-independent and the server cross-compiles, so an arm64 image never compiles under QEMU.
 ARG RUST_VERSION=1.100
 ARG DEBIAN_RELEASE=trixie
 
@@ -10,6 +10,14 @@ COPY bridge/package.json bridge/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY bridge/ ./
 RUN mkdir -p ../public/bridge && bun run build
+
+# The Tabby app, from the vendor/tabby submodule (`git submodule update --init` before building the image)
+FROM --platform=$BUILDPLATFORM oven/bun:1 AS webapp
+WORKDIR /src
+COPY vendor/tabby/ vendor/tabby/
+RUN cd vendor/tabby && bun install --frozen-lockfile
+COPY webapp/ webapp/
+RUN cd webapp && bun run build && test -f ../public/app/version.json
 
 # ----
 
@@ -44,6 +52,7 @@ RUN cargo chef cook --profile wasm-release --target wasm32-unknown-unknown --tar
         -p tabby-app --no-default-features --features hydrate --recipe-path recipe.json
 COPY . .
 COPY --from=bridge /src/public/bridge public/bridge
+COPY --from=webapp /src/public/app public/app
 # --split: the admin routes are lazy and ship as their own WASM chunks
 RUN cargo leptos build --release --split --frontend-only --cargo-locked \
     && test -d target/site/pkg
@@ -80,17 +89,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=server /tabby /usr/local/bin/tabby
 
-# The only step that runs on the target platform; it just downloads npm packages
-FROM base AS bundle
-ARG BUNDLED_TABBY=1.0.187-nightly.1
-RUN DATABASE_URL=sqlite:// SECRET_KEY=bundle APP_DIST_STORAGE=file:///app-dist tabby add-version "${BUNDLED_TABBY}"
-
 FROM base
 WORKDIR /app
 COPY --from=site /src/target/site /app/site
-COPY --from=bundle /app-dist /app-dist
 ENV PORT=80 \
-    APP_DIST_STORAGE=file:///app-dist \
     FRONTEND_BUILD_DIR=/app/site \
     LEPTOS_OUTPUT_NAME=tabby-web \
     LEPTOS_SITE_ROOT=/app/site \

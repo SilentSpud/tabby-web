@@ -250,30 +250,6 @@ pub mod admin {
         b.admin_probe_gateway(&v, id).await.map_err(ctx::err)
     }
 
-    #[server(prefix = "/_sf/admin", endpoint = "versions")]
-    pub async fn versions() -> Result<Vec<AdminVersion>, ServerFnError> {
-        let (b, v) = ctx::get()?;
-        b.admin_versions(&v).await.map_err(ctx::err)
-    }
-
-    #[server(prefix = "/_sf/admin", endpoint = "install_version")]
-    pub async fn install_version(version: String) -> Result<Job, ServerFnError> {
-        let (b, v) = ctx::get()?;
-        b.admin_install_version(&v, version).await.map_err(ctx::err)
-    }
-
-    #[server(prefix = "/_sf/admin", endpoint = "job")]
-    pub async fn job_status(id: i64) -> Result<Job, ServerFnError> {
-        let (b, v) = ctx::get()?;
-        b.admin_job(&v, id).await.map_err(ctx::err)
-    }
-
-    #[server(prefix = "/_sf/admin", endpoint = "delete_version")]
-    pub async fn delete_version(version: String) -> Result<(), ServerFnError> {
-        let (b, v) = ctx::get()?;
-        b.admin_delete_version(&v, version).await.map_err(ctx::err)
-    }
-
     #[server(prefix = "/_sf/admin", endpoint = "audit")]
     pub async fn audit(actor: String, action: String, page: u32) -> Result<Page<AuditEntry>, ServerFnError> {
         let (b, v) = ctx::get()?;

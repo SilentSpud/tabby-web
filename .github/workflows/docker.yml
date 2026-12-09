@@ -22,8 +22,10 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
 
-      # Only the bundle step runs under emulation; the rest cross-compiles on the runner
+      # Only the runtime image's apt step runs under emulation; the rest cross-compiles on the runner
       - uses: docker/setup-qemu-action@v3
 
       - uses: docker/setup-buildx-action@v3

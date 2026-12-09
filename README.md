@@ -40,9 +40,8 @@ docker compose up -d                                       # build from source
 docker compose -f docker-compose.prebuilt.yml up -d        # or pull the published image
 ```
 
-Both start Tabby Web on port 9090 with MariaDB. The image bundles one Tabby version; add others with
-`docker compose exec tabby tabby add-version <version>` (versions are listed on
-[npm](https://www.npmjs.com/package/tabby-web-container)).
+Both start Tabby Web on port 9090 with MariaDB. The image carries the Tabby app it was built with (see
+[Building the Tabby app](#building-the-tabby-app)); there are no versions to install.
 
 Make yourself an administrator once you've logged in:
 
@@ -65,8 +64,6 @@ Read from the environment, or from `.env` in the working directory.
 | `FRONTEND_URL`, `BACKEND_URL` | unset | Split deployments: where `/` redirects and logins land, and the hosts a login's `next` may point at |
 | `CORS_EXTRA_URL` | `FRONTEND_URL` | Origin allowed to call `/api/1/` with credentials |
 | `SESSION_COOKIE_DOMAIN` | the CORS host | Session cookie domain in split deployments |
-| `APP_DIST_STORAGE` | `file://./app-dist` (image: `file:///app-dist`) | Where Tabby versions live: `file://`, `s3://` or `gs://` |
-| `NPM_REGISTRY` | `https://registry.npmjs.org` | Where `add-version` downloads from |
 | `SOCIAL_AUTH_*` | unset | [Login providers](#authentication-providers) |
 | `CONNECTION_GATEWAY_AUTH_CA`, `_CERTIFICATE`, `_KEY` | unset | PEM files for gateway admin connections; must exist at startup |
 | `CONNECTION_GATEWAY_TLS_INSECURE` | off | Skip gateway certificate and hostname checks (the Django behaviour) |
@@ -74,7 +71,7 @@ Read from the environment, or from `.env` in the working directory.
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
 | `LEPTOS_SITE_ROOT` and other `LEPTOS_*` | set in the image | Where the UI's compiled assets are |
 
-`GA_ID`, `GA_DOMAIN`, `DOCKERIZE_ARGS` and `ALLOW_TABBY_SH_EMBED` are no longer used; the server logs a warning if they're set.
+`GA_ID`, `GA_DOMAIN`, `DOCKERIZE_ARGS`, `ALLOW_TABBY_SH_EMBED`, `APP_DIST_STORAGE` and `NPM_REGISTRY` are no longer used; the server logs a warning if they're set.
 
 ### Authentication providers
 
@@ -102,14 +99,12 @@ Generic OIDC works with any OpenID Connect provider (Keycloak, Authentik, Authel
 
 # Administration
 
-Staff users get an admin zone at `/admin` (users, roles, duplicate accounts, gateways, versions, audit log). The
+Staff users get an admin zone at `/admin` (users, roles, duplicate accounts, gateways, audit log). The
 same actions are available from the command line:
 
 ```
 tabby serve [--no-migrate]          run the server
 tabby migrate                       bring the schema up to date
-tabby add-version <v>               install a Tabby version from npm
-tabby remove-version <v>
 tabby user list | show | enable | disable | set-staff | set-pro | set-gateway | regenerate-token
            | unlink | delete-config | delete | duplicates [--dry-run] | merge | email-index
 tabby gateway list | add | edit | enable | disable | rm
@@ -132,11 +127,28 @@ cargo install --locked cargo-leptos@0.3.13
 Put `DATABASE_URL=sqlite:///tabby.sqlite3` and `DEBUG=1` (or a `SECRET_KEY`) in `.env` at the repo root, then:
 
 ```shell
+git submodule update --init         # vendor/tabby: the Tabby app's sources
+bun run --cwd webapp build          # the app, into public/app/ (or `dev` to rebuild on change)
 bun install --cwd bridge
 bun run --cwd bridge build          # or `watch`, in its own terminal
 cargo leptos watch                  # server, WASM and CSS with live reload
-cargo run -p tabby-server --bin tabby -- add-version 1.0.187-nightly.1
 ```
+
+## Building the Tabby app
+
+The terminal at `/terminal` is the [Tabby desktop app's](https://github.com/SilentSpud/tabby) Solid UI with a web
+platform (`webapp/src/platform/`) in place of Tauri: config comes from the server through the page's bridge, and
+connections go through the connection gateway. `webapp/` builds it from the `vendor/tabby` submodule with Tabby's own
+Vite config into `public/app/` (served at `/app/`), and writes `public/app/version.json`, the version
+`/api/1/versions` reports. The submodule's commit is the app version this server ships; to update it:
+
+```shell
+git -C vendor/tabby fetch && git -C vendor/tabby checkout <commit>
+bun run --cwd webapp build && bun run --cwd webapp test
+git add vendor/tabby
+```
+
+`TABBY_SRC=<path>` builds from another checkout instead (e.g. `../tabby` while working on both).
 
 Checks, as CI runs them:
 

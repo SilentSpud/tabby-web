@@ -3,7 +3,6 @@ use axum::Router;
 
 use crate::AppState;
 
-pub mod app_dist;
 pub mod auth;
 pub mod configs;
 pub mod gateways;
@@ -18,6 +17,5 @@ pub fn routes() -> Router<AppState> {
         .merge(user::routes())
         .merge(configs::routes())
         .merge(versions::routes())
-        .merge(app_dist::routes())
         .merge(gateways::routes())
 }

@@ -7,6 +7,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tabby_core::config::Settings;
+use tabby_core::versions::{self, AppVersion};
 
 use crate::AppState;
 
@@ -19,21 +20,21 @@ const HARDLINKS: &[(&str, &str)] =
 /// Only this instance may frame the terminal page.
 const FRAME_POLICY: &str = "frame-ancestors 'self';";
 
+/// The Tabby app, built by `webapp/` into `public/app/` and copied into the Leptos site root from there.
 pub struct WebAssets {
+    /// `app/index.html`, served as `/terminal`; its scripts and styles load from `/app/`.
     pub terminal: Option<String>,
+    pub app: Option<AppVersion>,
 }
 
 impl WebAssets {
-    /// Reads `terminal.html` from the Leptos site root (copied there from `public/`).
     pub fn load(_settings: &Settings, root: &FsPath) -> Self {
-        let read = |name: &str| {
-            let text = std::fs::read_to_string(root.join(name));
-            if text.is_err() {
-                tracing::warn!("{} is missing from {}", name, root.display());
-            }
-            text.ok()
-        };
-        WebAssets { terminal: read("terminal.html") }
+        let app_dir = root.join("app");
+        let terminal = std::fs::read_to_string(app_dir.join("index.html"));
+        if terminal.is_err() {
+            tracing::warn!("{} is missing", app_dir.join("index.html").display());
+        }
+        WebAssets { terminal: terminal.ok(), app: versions::bundled(&app_dir) }
     }
 }
 

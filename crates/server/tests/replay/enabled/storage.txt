@@ -1,8 +1,4 @@
-# User, configs, versions and app-dist (feat/rust-storage)
-app-dist-file
-app-dist-missing
-app-dist-unknown-version
-versions-trailing-slash
+# User and configs (feat/rust-storage)
 user-anonymous
 user-put-anonymous
 user-bearer
@@ -47,8 +43,8 @@ split-http/user-cors-frontend
 #   The saved gateway values then differ from Django's state in later steps, e.g. frank's gateway in
 #   user-session-returning once that case can run
 # user-put-bad-active-config: 400 with only the `active_config` error, no `id`/`config_sync_token` ones (B5, B6)
-# versions: plugins are sorted by name; Django gave the directory listing order (the frontend reorders by its own
-#   load order). The sandbox also lacks the plugin directories; tests/storage.rs checks the set
+# app-dist-*, versions-*: retired. The server serves the one Tabby app it was built with (webapp/), so there is
+#   no /app-dist and /api/1/versions lists only that build; tests/storage.rs checks it
 # user-cors-tabby-sh: https://tabby.sh is never on the CORS list (ALLOW_TABBY_SH_EMBED is ignored)
 # user-cors-other-origin: django-cors-headers sent `Access-Control-Allow-Credentials` even for a refused origin;
 #   the CORS layer sends nothing then

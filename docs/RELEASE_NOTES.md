@@ -20,6 +20,10 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
   file, or `CONNECTION_GATEWAY_TLS_INSECURE=1` to keep the old behaviour with a startup warning.
 - **`https://tabby.sh` is no longer trusted.** It leaves the CORS allow-list and `frame-ancestors`, and
   `ALLOW_TABBY_SH_EMBED` is ignored with a startup warning: this fork is a separate app.
+- **The server ships its own Tabby app.** The terminal is the fork's Solid UI, built from the `vendor/tabby`
+  submodule into the image, in place of upstream's `tabby-web-container` from npm. `add-version`,
+  `remove-version`, `/app-dist`, the admin zone's Versions page, `APP_DIST_STORAGE` and `NPM_REGISTRY` are gone
+  (the two variables are ignored with a warning); `/api/1/versions` lists the one bundled version.
 - **`/demo` is gone.** It booted upstream's newest Tabby from `api.tabby.sh`; it now returns 404, and `add-version`
   no longer downloads `tabby-web-demo`. `/go/privacy-policy` and `/go/terms-of-use` (the hosted tabby.sh service's)
   are gone too.

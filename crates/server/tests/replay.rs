@@ -59,7 +59,6 @@ fn enabled() -> BTreeSet<String> {
 struct Sandbox {
     _dir: tempfile::TempDir,
     frontend: PathBuf,
-    storage: PathBuf,
     cert: PathBuf,
 }
 
@@ -75,16 +74,9 @@ fn sandbox() -> Sandbox {
         .unwrap();
     }
     std::fs::write(frontend.join("index.js"), "/* index */").unwrap();
-    let storage = dir.path().join("app-dist");
-    let pkg = storage.join("1.0.187-nightly.1/tabby-web-container");
-    std::fs::create_dir_all(&pkg).unwrap();
-    let file: Value =
-        serde_json::from_str(&std::fs::read_to_string(fixtures().join("same-origin/app-dist-file.json")).unwrap())
-            .unwrap();
-    std::fs::write(pkg.join("package.json"), serde_json::to_string_pretty(&file["response"]["body"]).unwrap()).unwrap();
     let cert = dir.path().join("client.pem");
     std::fs::write(&cert, "not a real certificate").unwrap();
-    Sandbox { frontend, storage, cert, _dir: dir }
+    Sandbox { frontend, cert, _dir: dir }
 }
 
 fn settings(variant: &str, sb: &Sandbox) -> Settings {
@@ -99,7 +91,6 @@ fn settings(variant: &str, sb: &Sandbox) -> Settings {
         ("CONNECTION_GATEWAY_AUTH_CERTIFICATE", sb.cert.display().to_string()),
         ("CONNECTION_GATEWAY_AUTH_KEY", sb.cert.display().to_string()),
         ("FRONTEND_BUILD_DIR", sb.frontend.display().to_string()),
-        ("APP_DIST_STORAGE", format!("file://{}", sb.storage.display().to_string().replace('\\', "/"))),
     ]
     .into_iter()
     .collect();

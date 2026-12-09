@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readCookie } from '../src/bridge'
 import { Emitter } from '../src/emitter'
-import { CONNECTOR_READY, REQUEST_CONNECTOR } from '../src/protocol'
 import { compareVersions, sortNewestFirst } from '../src/semver'
-import { waitForConnector } from '../src/terminal'
 
 describe('Emitter', () => {
   test('delivers until completed, then ignores', () => {
@@ -43,31 +41,5 @@ describe('readCookie', () => {
   test('finds the XSRF cookie', () => {
     expect(readCookie('a=1; XSRF-TOKEN=ab%3Dc; b=2', 'XSRF-TOKEN')).toBe('ab=c')
     expect(readCookie('a=1', 'XSRF-TOKEN')).toBeNull()
-  })
-})
-
-describe('terminal loader', () => {
-  test('asks the parent for the connector and resolves on connector-ready', async () => {
-    const listeners = new Set<(e: { data: unknown }) => void>()
-    const connector = { marker: true }
-    const parentPosts: unknown[] = []
-    const win: Record<string, unknown> = {
-      addEventListener: (_: string, fn: (e: { data: unknown }) => void) => { listeners.add(fn) },
-      removeEventListener: (_: string, fn: (e: { data: unknown }) => void) => { listeners.delete(fn) },
-      parent: {
-        postMessage: (msg: unknown) => {
-          parentPosts.push(msg)
-          win['__connector__'] = connector
-          for (const fn of [...listeners]) {
-            fn({ data: 'something else' })
-            fn({ data: CONNECTOR_READY })
-          }
-        },
-      },
-    }
-    const got = await waitForConnector(win as unknown as Parameters<typeof waitForConnector>[0])
-    expect(got as unknown).toBe(connector)
-    expect(parentPosts).toEqual([REQUEST_CONNECTOR])
-    expect(listeners.size).toBe(0)
   })
 })

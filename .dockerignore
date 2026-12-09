@@ -1,4 +1,4 @@
-# The image builds from Cargo, bridge/, public/ and style/ only
+# The image builds from Cargo, bridge/, webapp/, vendor/tabby, public/ and style/ only
 .claude
 .env
 .git
@@ -13,3 +13,12 @@ frontend
 public/bridge/*
 !public/bridge/.gitkeep
 target
+public/app
+webapp/node_modules
+webapp/tabby
+vendor/tabby/node_modules
+vendor/tabby/target
+vendor/tabby/.git
+vendor/tabby/frontend/dist
+vendor/tabby/src-tauri
+vendor/tabby/crates

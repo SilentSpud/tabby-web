@@ -95,6 +95,20 @@ jobs:
       - run: bun run build
       - run: bun test
 
+  webapp:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webapp
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: oven-sh/setup-bun@v2
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
+
   leptos-build:
     runs-on: ubuntu-latest
     steps:

@@ -5,7 +5,7 @@
 //! so a leaked token can't drive the UI or the admin zone (plan §3.7, §4.3). Admin calls go through
 //! [`audit::Actor::web`]; the admin services make the finer checks (superuser targets, self-demotion).
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::{Value, json};
@@ -14,10 +14,9 @@ use tabby_core::config::Settings;
 use tabby_core::configs::{self, ConfigInput, NAME_MAX};
 use tabby_core::entities::user;
 use tabby_core::roles::{self, Reason, RoleFields, RuleKind};
-use tabby_core::storage::Storage;
 use tabby_core::users::{self, ProfileUpdate};
 use tabby_core::util::drf_datetime;
-use tabby_core::versions::{self, Catalog};
+use tabby_core::versions::AppVersion;
 use tabby_core::{CoreError, admin, oauth, sponsors};
 
 use super::types::*;
@@ -67,24 +66,16 @@ pub type BResult<T> = Result<T, BackendError>;
 
 pub const PAGE_SIZE: u64 = 50;
 
-/// Version installs run in the background; the admin page polls them by id.
-#[derive(Default)]
-struct Jobs {
-    next: i64,
-    all: BTreeMap<i64, Job>,
-}
-
 pub struct Backend {
     db: DatabaseConnection,
     settings: Arc<Settings>,
-    storage: Arc<Storage>,
-    catalog: Arc<Catalog>,
-    jobs: Arc<Mutex<Jobs>>,
+    /// The Tabby app this server serves, if it was built
+    app: Option<AppVersion>,
 }
 
 impl Backend {
-    pub fn new(db: DatabaseConnection, settings: Arc<Settings>, storage: Arc<Storage>, catalog: Arc<Catalog>) -> Self {
-        Backend { db, settings, storage, catalog, jobs: Arc::default() }
+    pub fn new(db: DatabaseConnection, settings: Arc<Settings>, app: Option<AppVersion>) -> Self {
+        Backend { db, settings, app }
     }
 
     /// The viewer's row, if they are logged in and still active.
@@ -129,15 +120,7 @@ impl Backend {
     }
 
     async fn version_list(&self) -> BResult<Vec<Version>> {
-        let mut out: Vec<Version> = self
-            .catalog
-            .list()
-            .await?
-            .iter()
-            .map(|v| Version { version: v.version.clone(), plugins: v.plugins.clone() })
-            .collect();
-        logic::sort_versions(&mut out);
-        Ok(out)
+        Ok(self.app.iter().map(|v| Version { version: v.version.clone(), plugins: v.plugins.clone() }).collect())
     }
 
     // ----- main view -----
@@ -546,102 +529,6 @@ impl Backend {
         let r = admin::probe_gateway(&self.db, &actor, &self.settings.gateway_tls, id).await?;
         let message = if r.ok { "Reachable".to_owned() } else { r.error.unwrap_or_default() };
         Ok(ProbeResult { ok: r.ok, message, millis: r.millis })
-    }
-
-    pub async fn admin_versions(&self, viewer: &Viewer) -> BResult<Vec<AdminVersion>> {
-        self.actor(viewer).await?;
-        // Straight from storage: the catalog may be up to a minute stale
-        let mut list: Vec<Version> = versions::list(&self.storage)
-            .await?
-            .into_iter()
-            .map(|v| Version { version: v.version, plugins: v.plugins })
-            .collect();
-        logic::sort_versions(&mut list);
-        Ok(list
-            .into_iter()
-            .map(|v| AdminVersion {
-                version: v.version,
-                plugins: v.plugins.len() as u32,
-                size: None,
-                installed_at: None,
-            })
-            .collect())
-    }
-
-    /// Starts a background install and returns its job.
-    pub async fn admin_install_version(&self, viewer: &Viewer, version: String) -> BResult<Job> {
-        let (_, actor) = self.actor(viewer).await?;
-        let version = version.trim().to_owned();
-        versions::validate(&version)?;
-        let job = {
-            let mut jobs = self.jobs.lock().expect("jobs lock");
-            if jobs.all.values().any(|j| j.version == version && j.state == JobState::Running) {
-                return Err(BackendError::new(409, format!("{version} is already being installed.")));
-            }
-            jobs.next += 1;
-            let job = Job {
-                id: jobs.next,
-                version: version.clone(),
-                state: JobState::Running,
-                progress: 0,
-                message: "Downloading packages".into(),
-            };
-            jobs.all.insert(job.id, job.clone());
-            job
-        };
-        let (db, storage, catalog, jobs) =
-            (self.db.clone(), self.storage.clone(), self.catalog.clone(), self.jobs.clone());
-        let registry = self.settings.npm_registry.clone();
-        let id = job.id;
-        tokio::spawn(async move {
-            let result = versions::add(&storage, &registry, &version).await;
-            let (state, message) = match result {
-                Ok(()) => {
-                    catalog.invalidate().await;
-                    let detail = json!({"version": version});
-                    if let Err(e) =
-                        audit::record(&db, &actor, "version.install", "version", Some(version.clone()), detail).await
-                    {
-                        tracing::error!("auditing version.install: {e}");
-                    }
-                    (JobState::Done, "Installed".to_owned())
-                }
-                Err(e) => {
-                    tracing::warn!("installing {version}: {e}");
-                    (JobState::Failed, BackendError::from(e).message)
-                }
-            };
-            if let Some(j) = jobs.lock().expect("jobs lock").all.get_mut(&id) {
-                j.state = state;
-                j.progress = 100;
-                j.message = message;
-            }
-        });
-        Ok(job)
-    }
-
-    pub async fn admin_job(&self, viewer: &Viewer, id: i64) -> BResult<Job> {
-        self.actor(viewer).await?;
-        self.jobs.lock().expect("jobs lock").all.get(&id).cloned().ok_or_else(BackendError::not_found)
-    }
-
-    pub async fn admin_delete_version(&self, viewer: &Viewer, version: String) -> BResult<()> {
-        let (_, actor) = self.actor(viewer).await?;
-        versions::validate(&version)?;
-        if !versions::remove(&self.storage, &version).await? {
-            return Err(BackendError::not_found());
-        }
-        self.catalog.invalidate().await;
-        audit::record(
-            &self.db,
-            &actor,
-            "version.remove",
-            "version",
-            Some(version.clone()),
-            json!({"version": version}),
-        )
-        .await?;
-        Ok(())
     }
 
     /// Newest first. `actor` is a username or `cli`; `action` an exact name or a prefix ending in `.`.

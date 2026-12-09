@@ -1,0 +1,63 @@
+{
+  "//": "Type-checks this app against the linked Tabby sources (scripts/setup.mjs makes ./tabby). The paths are tabby's own, rebased.",
+  "extends": "./tabby/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [
+      "vite/client",
+      "@testing-library/jest-dom/vitest"
+    ],
+    "paths": {
+      "tabby-auto-sudo-password": [
+        "./tabby/tabby-auto-sudo-password/src/index.ts"
+      ],
+      "tabby-better-sidebar": [
+        "./tabby/tabby-better-sidebar/src/index.ts"
+      ],
+      "tabby-community-color-schemes": [
+        "./tabby/tabby-community-color-schemes/src/index.ts"
+      ],
+      "tabby-core": [
+        "./tabby/tabby-core/src/index.ts"
+      ],
+      "tabby-linkifier": [
+        "./tabby/tabby-linkifier/src/index.ts"
+      ],
+      "tabby-local": [
+        "./tabby/tabby-local/src/index.ts"
+      ],
+      "tabby-plugin-manager": [
+        "./tabby/tabby-plugin-manager/src/index.ts"
+      ],
+      "tabby-serial": [
+        "./tabby/tabby-serial/src/index.ts"
+      ],
+      "tabby-settings": [
+        "./tabby/tabby-settings/src/index.ts"
+      ],
+      "tabby-ssh": [
+        "./tabby/tabby-ssh/src/index.ts"
+      ],
+      "tabby-tauri": [
+        "./tabby/tabby-tauri/src/index.ts"
+      ],
+      "tabby-tauri/integrations": [
+        "./tabby/tabby-tauri/src/integrations.ts"
+      ],
+      "tabby-telnet": [
+        "./tabby/tabby-telnet/src/index.ts"
+      ],
+      "tabby-terminal": [
+        "./tabby/tabby-terminal/src/index.ts"
+      ],
+      "@tabby/frontend/*": [
+        "./tabby/frontend/src/*"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "vite.config.ts",
+    "tabby/frontend/src/vite-env.d.ts"
+  ]
+}

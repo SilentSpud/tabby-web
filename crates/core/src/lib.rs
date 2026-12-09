@@ -13,7 +13,6 @@ pub mod gateways;
 pub mod oauth;
 pub mod roles;
 pub mod sponsors;
-pub mod storage;
 pub mod users;
 pub mod versions;
 

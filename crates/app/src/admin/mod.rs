@@ -5,7 +5,6 @@ pub mod duplicates;
 pub mod gateways;
 pub mod roles;
 pub mod users;
-pub mod versions;
 
 use leptos::prelude::*;
 use leptos_router::components::{A, Outlet};
@@ -40,7 +39,6 @@ lazy_page!(UserPage, users::UserDetail);
 lazy_page!(RolesPage, roles::Roles);
 lazy_page!(DuplicatesPage, duplicates::Duplicates);
 lazy_page!(GatewaysPage, gateways::Gateways);
-lazy_page!(VersionsPage, versions::Versions);
 lazy_page!(AuditPage, audit::Audit);
 
 /// The signed-in staff member, for views that differ for superusers.
@@ -68,7 +66,6 @@ pub fn AdminLayout() -> impl IntoView {
                                     <Section href="/admin/roles" icon=Icon::Key label="Roles" />
                                     <Section href="/admin/duplicates" icon=Icon::Merge label="Duplicates" />
                                     <Section href="/admin/gateways" icon=Icon::Server label="Gateways" />
-                                    <Section href="/admin/versions" icon=Icon::Box label="Versions" />
                                     <Section href="/admin/audit" icon=Icon::History label="Audit" />
                                     <div class="grow"></div>
                                     <div class="adm-rail-me mono">{name}</div>

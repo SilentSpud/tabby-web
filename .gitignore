@@ -6,3 +6,5 @@ target
 # bridge/ builds here; the kept dir is for bun on Windows, which won't create it
 public/bridge/*
 !public/bridge/.gitkeep
+# webapp/ builds the Tabby app here
+public/app/

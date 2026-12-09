@@ -1,7 +1,7 @@
-//! Shared by the storage-area tests: `contract/seed.py`'s users and configs, an app-dist tree, a request helper.
+//! Shared by the storage-area tests: `contract/seed.py`'s users and configs and a request helper.
 #![allow(dead_code)]
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use axum::Router;
 use axum::body::Body;
@@ -17,8 +17,6 @@ use tower::ServiceExt;
 
 pub const ALICE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 pub const BOB: &str = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
-pub const VERSION: &str = "1.0.187-nightly.1";
-pub const SECRET: &str = "outside storage";
 
 pub fn fixture(path: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(path);
@@ -28,7 +26,6 @@ pub fn fixture(path: &str) -> Value {
 pub struct Env {
     pub app: Router,
     pub db: DatabaseConnection,
-    pub storage: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -77,22 +74,13 @@ pub async fn add_config(db: &DatabaseConnection, user_id: i64, name: &str) -> i6
     .id
 }
 
-/// `contract/seed.py`'s users and configs, an app-dist tree, and a file beside it that must stay unreachable.
+/// `contract/seed.py`'s users and configs.
 pub async fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
-    let storage = dir.path().join("app-dist");
-    for package in tabby_core::versions::PACKAGES {
-        let pkg = storage.join(VERSION).join(package);
-        std::fs::create_dir_all(&pkg).unwrap();
-        std::fs::write(pkg.join("package.json"), format!("{{\"name\": \"{package}\"}}")).unwrap();
-        std::fs::write(pkg.join("index.js"), "/* js */").unwrap();
-    }
-    std::fs::write(dir.path().join("secret.txt"), SECRET).unwrap();
     let env: HashMap<&str, String> = [
         ("DATABASE_URL", "sqlite://:memory:".to_owned()),
         ("SECRET_KEY", "test".to_owned()),
         ("FRONTEND_BUILD_DIR", dir.path().join("frontend").display().to_string()),
-        ("APP_DIST_STORAGE", format!("file://{}", storage.display().to_string().replace('\\', "/"))),
     ]
     .into_iter()
     .collect();
@@ -104,7 +92,7 @@ pub async fn env() -> Env {
     add_config(&conn, alice.id, "Alice main").await;
     add_config(&conn, alice.id, "Alice spare").await;
     add_config(&conn, bob.id, "Bob main").await;
-    Env { app: build_router(AppState::new(settings, conn.clone())), db: conn, storage, _dir: dir }
+    Env { app: build_router(AppState::new(settings, conn.clone())), db: conn, _dir: dir }
 }
 
 pub async fn call(

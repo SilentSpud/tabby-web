@@ -1,4 +1,4 @@
-//! `tabby serve | migrate | <admin commands>`. Admin, version and role commands live in their own modules.
+//! `tabby serve | migrate | <admin commands>`. Admin and role commands live in their own modules.
 use std::time::Duration;
 
 use anyhow::Context;
@@ -10,7 +10,6 @@ use crate::{AppState, router, session};
 
 pub mod admin;
 pub mod roles;
-pub mod versions;
 
 #[derive(Parser)]
 #[command(name = "tabby", version, about = "Tabby Web server and admin tool")]
@@ -29,8 +28,6 @@ pub enum Command {
     /// Bring the database schema up to date
     Migrate,
     #[command(flatten)]
-    Versions(versions::Command),
-    #[command(flatten)]
     Roles(roles::Command),
     #[command(flatten)]
     Admin(admin::Command),
@@ -48,14 +45,12 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             db::migrate(&conn).await?;
             Ok(())
         }
-        Command::Versions(cmd) => versions::run(cmd, settings).await,
         Command::Roles(cmd) => roles::run(cmd, settings).await,
         Command::Admin(cmd) => admin::run(cmd, settings).await,
     }
 }
 
 async fn serve(settings: Settings, migrate: bool) -> anyhow::Result<()> {
-    tabby_core::storage::Storage::from_url(&settings.app_dist_storage)?;
     let conn = db::connect(&settings.database_url).await.context("connecting to the database")?;
     if migrate {
         db::migrate(&conn).await.context("migrating the database")?;

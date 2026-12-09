@@ -8,8 +8,8 @@ through it on `feat/rust-backend` before merging to `main`. Tick each box, and n
 - `cargo fmt --check`, clippy (workspace, `tabby-app` with `ssr`, and with `hydrate` on wasm32), and 108 Rust tests,
   including the Phase 0 fixture replay against SQLite.
 - Bridge: typecheck, build and 28 unit tests.
-- Playwright end to end (19 checks) against the real server on SQLite, with a mocked GitHub and a real
-  `tabby add-version 1.0.187-nightly.1` install: sign-up, config switch, settings, Tabby booting in the iframe, the
+- Playwright end to end against the real server on SQLite, with a mocked GitHub and the bundled Tabby app from
+  `webapp/`: sign-up, config switch, settings, Tabby booting in the iframe, the
   bridge contract, admin refusal (non-staff session, staff sync token on both `/admin` and `/_sf/admin`), and an
   audited admin change.
 - The adopt migration on Django-migrated MariaDB 10.7, Postgres 16 and SQLite databases and on empty ones, run twice.
@@ -61,15 +61,15 @@ user, and connect a second account from Settings.
 - [ ] Connection gateway: certificates and hostnames are now verified. A gateway with a self-signed certificate
       needs `CONNECTION_GATEWAY_AUTH_CA`, or `CONNECTION_GATEWAY_TLS_INSECURE=1` (which logs a warning).
 - [ ] Admin → Gateways → Probe each gateway. Stop one: `gateways/choose` must move on within 5 s.
-- [ ] `APP_DIST_STORAGE` on GCS or S3, if you use it: versions list, `/app-dist/` redirects work, and
-      `tabby add-version` uploads. Only an offline signing test covered this.
+- [ ] The terminal iframe runs the bundled app: profiles, settings, themes, a Telnet connection through the
+      gateway, and config changes saved to the server.
 - [ ] The connection limit: a user on a limited role sees the upgrade dialog with that role's text and link.
 
 ## 5. The UI
 
 - [ ] Sign off the look-and-feel review page, `crates/app/tests/look/index.html`. It shows the Leptos shots beside the
-      Angular baselines; there's no pixel threshold. The "no versions" and "no providers" states aren't captured, so
-      check them by hand: an empty `APP_DIST_STORAGE`, and no `SOCIAL_AUTH_*` set.
+      Angular baselines; there's no pixel threshold. The "app not built" and "no providers" states aren't captured, so
+      check them by hand: a site without `app/`, and no `SOCIAL_AUTH_*` set.
 - [ ] Manual pass in Chrome, Firefox and Safari, desktop and phone width: login, main view, the three dialogs, the
       version menu and the admin zone.
 - [ ] Admin zone as a staff user and as a superuser: users (disable, staff flag, regenerate token, delete), roles

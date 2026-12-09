@@ -62,8 +62,6 @@ services:
         # - GITHUB_ELIGIBLE_SPONSORSHIPS=your_github_login
         # - GITHUB_SPONSORS_MIN_PAYMENT=3
         #
-        # - APP_DIST_STORAGE=file:///app-dist
-        # - NPM_REGISTRY=https://registry.npmjs.org
         # - RUST_LOG=info
 
     db:

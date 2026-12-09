@@ -1,4 +1,4 @@
-import { CONNECTOR_READY, REQUEST_CONNECTOR, orderPlugins } from './protocol'
+import { CONNECTOR_READY, REQUEST_CONNECTOR } from './protocol'
 import type { TabbyConnector, TabbySocket } from './protocol'
 import { GatewaySocket, asError } from './socket'
 import type { GatewayCredentials, GatewaySocketHost, WebSocketFactory } from './socket'
@@ -35,10 +35,6 @@ export interface LoadOptions {
   // An anonymous "Temporary config": content lives only in this page, never on the server.
   temporary?: boolean
   version: string
-  // The version's plugin list as `/api/1/versions` returns it; the bridge orders it.
-  plugins: string[]
-  // Base of the app distributions, e.g. `/app-dist`; files are at `<distUrl>/<version>/<plugin>/...`.
-  distUrl: string
   // The user's custom gateway, or null to ask `POST /api/1/gateways/choose` per connection.
   gateway: GatewayCredentials | null
   // Open sockets allowed before `onLimitReached` is asked; null for unlimited.
@@ -334,13 +330,6 @@ export class PageConnector implements TabbyConnector {
     return this.options.version
   }
 
-  getDistURL (): string {
-    return this.options.distUrl.replace(/\/+$/, '')
-  }
-
-  getPluginsToLoad (): string[] {
-    return orderPlugins(this.options.plugins)
-  }
 
   createSocket (): TabbySocket {
     return this.bridge.createSocket(this.options)

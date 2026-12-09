@@ -32,7 +32,7 @@ pub fn site_root(options: &LeptosOptions) -> PathBuf {
 
 /// Mounted as the server's fallback, so the API and the other server routes always win.
 pub fn routes(state: &AppState) -> Router {
-    let backend = Backend::new(state.db.clone(), state.settings.clone(), state.storage.clone(), state.versions.clone());
+    let backend = Backend::new(state.db.clone(), state.settings.clone(), state.web.app.clone());
     tabby_app::server::router(UiOptions {
         leptos: state.leptos.clone(),
         backend: Arc::new(backend),

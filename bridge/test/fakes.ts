@@ -183,8 +183,6 @@ export function setup (route: Route = () => ({ status: 404 })): {
     iframe,
     configId: 7,
     version: '1.0.200',
-    plugins: ['tabby-web', 'tabby-extra', 'tabby-core', 'tabby-ssh'],
-    distUrl: '/app-dist/',
     gateway: null,
     connectionLimit: null,
     ...extra,

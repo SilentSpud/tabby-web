@@ -46,8 +46,6 @@ describe('handshake', () => {
   test('connector getters', async () => {
     const { connector } = await boot()
     expect(connector.getAppVersion()).toBe('1.0.200')
-    expect(connector.getDistURL()).toBe('/app-dist')
-    expect(connector.getPluginsToLoad()).toEqual(['tabby-core', 'tabby-ssh', 'tabby-web', 'tabby-extra'])
   })
 })
 

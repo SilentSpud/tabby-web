@@ -11,7 +11,7 @@ This guide covers deploying Tabby Web in production, and upgrading an instance t
 - [OAuth Provider Setup](#oauth-provider-setup)
 - [Administrators](#administrators)
 - [Roles and Connection Limits](#roles-and-connection-limits)
-- [Adding Tabby Versions](#adding-tabby-versions)
+- [The Tabby App](#the-tabby-app)
 - [Connection Gateway](#connection-gateway)
 - [Upgrading from the Django Version](#upgrading-from-the-django-version)
 - [Troubleshooting](#troubleshooting)
@@ -90,8 +90,6 @@ services:
       - SECRET_KEY=${SECRET_KEY}
       - SOCIAL_AUTH_GITHUB_KEY=${SOCIAL_AUTH_GITHUB_KEY}
       - SOCIAL_AUTH_GITHUB_SECRET=${SOCIAL_AUTH_GITHUB_SECRET}
-    volumes:
-      - app-dist:/app-dist       # keeps versions added with `tabby add-version`
 
   db:
     image: mariadb:10.7.1
@@ -103,11 +101,10 @@ services:
       - db-data:/var/lib/mysql
 
 volumes:
-  app-dist:
   db-data:
 ```
 
-A fresh `app-dist` volume starts with the copy of the bundled Tabby version that the image carries. The server
+The server
 waits up to 60 s for the database, so no wait script is needed, and it applies pending migrations at startup
 (`tabby serve --no-migrate` skips that; run `tabby migrate` yourself then).
 
@@ -325,16 +322,11 @@ token:
 
 Groups are read at each login, so a change in the directory takes effect at the user's next login.
 
-## Adding Tabby Versions
+## The Tabby App
 
-```bash
-docker compose exec tabby tabby add-version 1.0.208
-docker compose exec tabby tabby remove-version 1.0.187-nightly.1
-```
-
-Available versions: https://www.npmjs.com/package/tabby-web-container. Staff can also install versions from the
-admin zone. With `APP_DIST_STORAGE` on S3 or GCS, credentials come from the usual environment variables of those
-services.
+The image carries the Tabby app it was built with (the `vendor/tabby` submodule, built by `webapp/`); a new app
+version is a new image. There is nothing to install, and `APP_DIST_STORAGE` and `NPM_REGISTRY` are ignored with a
+warning. An old `app-dist` volume can be removed.
 
 ## Connection Gateway
 
@@ -383,6 +375,7 @@ The Rust server uses the same database, tables and rows. Plan for a short downti
    - Remove `DOCKERIZE_ARGS`, `GA_ID` and `GA_DOMAIN` (they're ignored with a warning).
    - If gateways use self-signed certificates, set `CONNECTION_GATEWAY_AUTH_CA` or
      `CONNECTION_GATEWAY_TLS_INSECURE=1` (see [Gateway TLS](#gateway-tls)).
+   - Remove `APP_DIST_STORAGE`, `NPM_REGISTRY` and the `app-dist` volume: the image serves its own Tabby app.
    - Remove `ALLOW_TABBY_SH_EMBED` (ignored with a warning): this fork never trusts `https://tabby.sh`.
    - `GITHUB_ELIGIBLE_SPONSORSHIPS`/`GITHUB_SPONSORS_MIN_PAYMENT` are read once to seed roles.
 3. Run the new image against a copy of the database and look for duplicate accounts:
@@ -481,5 +474,6 @@ A certificate or hostname error in the log means the gateway's certificate doesn
 
 ### The terminal stays blank
 
-- No Tabby version is installed: `docker compose exec tabby ls /app-dist`, then `tabby add-version`.
+- The image was built without the app (the page says so): `docker compose exec tabby ls /app/site/app`; rebuild
+  after `git submodule update --init`.
 - Mixed content (HTTP/HTTPS) or a proxy that drops the WebSocket upgrade: check the browser console.
