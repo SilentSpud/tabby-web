@@ -26,7 +26,6 @@ pub fn fixture(path: &str) -> Value {
 pub struct Env {
     pub app: Router,
     pub db: DatabaseConnection,
-    _dir: tempfile::TempDir,
 }
 
 pub async fn add_user(db: &DatabaseConnection, name: &str, token: &str) -> user::Model {
@@ -76,14 +75,8 @@ pub async fn add_config(db: &DatabaseConnection, user_id: i64, name: &str) -> i6
 
 /// `contract/seed.py`'s users and configs.
 pub async fn env() -> Env {
-    let dir = tempfile::tempdir().unwrap();
-    let env: HashMap<&str, String> = [
-        ("DATABASE_URL", "sqlite://:memory:".to_owned()),
-        ("SECRET_KEY", "test".to_owned()),
-        ("FRONTEND_BUILD_DIR", dir.path().join("frontend").display().to_string()),
-    ]
-    .into_iter()
-    .collect();
+    let env: HashMap<&str, String> =
+        [("DATABASE_URL", "sqlite://:memory:".to_owned()), ("SECRET_KEY", "test".to_owned())].into_iter().collect();
     let settings = Settings::from_env(&|k| env.get(k).cloned()).unwrap();
     let conn = db::connect(&settings.database_url).await.unwrap();
     db::migrate(&conn).await.unwrap();
@@ -92,7 +85,7 @@ pub async fn env() -> Env {
     add_config(&conn, alice.id, "Alice main").await;
     add_config(&conn, alice.id, "Alice spare").await;
     add_config(&conn, bob.id, "Bob main").await;
-    Env { app: build_router(AppState::new(settings, conn.clone())), db: conn, _dir: dir }
+    Env { app: build_router(AppState::new(settings, conn.clone())), db: conn }
 }
 
 pub async fn call(

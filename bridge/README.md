@@ -1,12 +1,12 @@
 # Tabby bridge
 
 The TypeScript that sits between the Tabby Web page and the Tabby app running in the `/terminal` iframe
-(`docs/MIGRATION_PLAN.md` §4.4). It replaces `frontend/src/terminal.ts`, `frontend/src/demo.ts` and the Angular
-`AppConnectorService`/`SocketProxy`, with no Angular, no RxJS and no runtime dependencies.
+(`docs/MIGRATION_PLAN.md` §4.4). It replaces the Angular `AppConnectorService`/`SocketProxy`, with no Angular, no
+RxJS and no runtime dependencies. The app's side of it is `webapp/src/platform/`.
 
 ```sh
 bun install --frozen-lockfile
-bun run build       # ../public/bridge/{bridge,terminal}.js (+ .map) and dist/types/*.d.ts
+bun run build       # ../public/bridge/bridge.js (+ .map) and dist/types/*.d.ts
 bun run watch       # rebuild on change, unminified
 bun test            # unit tests against a fake WebSocket, fetch, timers and iframe
 bun run typecheck   # tsc --noEmit
@@ -17,11 +17,10 @@ bun run typecheck   # tsc --noEmit
 | Built file | Source | Loaded by | Role |
 | --- | --- | --- | --- |
 | `bridge.js` | `src/bridge.ts` | the main page (Leptos), as `<script type="module">` | Creates `window.tabbyBridge`, serves `__connector__` to the iframe, talks to the API and the gateways |
-| `terminal.js` | `src/terminal.ts` | `terminal.html` inside the iframe | Waits for the connector, loads `tabby-web-container` and the plugins from the dist, boots Tabby |
 | `types/bridge.d.ts` | – | the Rust extern block, as a reference | Declarations for the page API |
 
-Entry names are stable (no content hash), so the server can serve them as `/bridge/<name>.js`. Cache them with
-revalidation rather than `immutable`, or add a version query when the page references them.
+Entry names are stable (no content hash), so the server serves `/bridge/<name>.js` with `Cache-Control: no-cache`
+(revalidated on every use) rather than `immutable`.
 
 ## Page API: `window.tabbyBridge`
 
@@ -42,9 +41,7 @@ interface LoadOptions {
   iframe: HTMLIFrameElement
   configId: number
   temporary?: boolean           // anonymous "Temporary config": content stays in this page
-  version: string               // e.g. "1.0.200"
-  plugins: string[]             // the version's list from /api/1/versions; the bridge orders it
-  distUrl: string               // e.g. "/app-dist" (trailing slash ignored)
+  version: string               // the bundled app's, from /api/1/versions
   gateway: { url: string, authToken: string } | null  // the user's custom gateway, or null to choose per socket
   connectionLimit: number | null                      // null: unlimited
   apiBase?: string              // prefix for /api/1/..., default "" (same origin)
@@ -88,23 +85,13 @@ Without an `onLimitReached` callback a connection past the limit is refused. The
 
 ## Protocol with the terminal iframe
 
-Copied from the Angular app; Tabby's `web-container` depends on every name here.
-
-1. The page sets `iframe.src = '/terminal'` (same origin).
-2. `terminal.js` sets `window.__filename = ''` and posts the string `'request-connector'` to `window.parent`
-   (target origin `'*'`).
+1. The page sets `iframe.src = '/terminal'` (same origin), which serves the app's `index.html`.
+2. The app (`webapp/src/platform/connector.ts`) posts the string `'request-connector'` to `window.parent`
+   (target origin `'*'`), and also polls for `window.__connector__`.
 3. The page, on a `message` event whose `data === 'request-connector'` and whose `source` is the iframe's window,
    sets `iframe.contentWindow.__connector__` and posts the string `'connector-ready'` to the iframe.
-4. `terminal.js` reads `window.__connector__` and calls `getDistURL()` and `getAppVersion()`. It prefetches
-   `<dist>/<version>/tabby-web-container/dist/preload.js` and `bundle.js` in parallel, then evaluates each in
-   order as a classic `<script>` with `window.module = { exports: {} }` and `window.exports` set.
-5. It shows `app-root` (`display: flex`), then calls
-   `window.Tabby.loadPlugins(getPluginsToLoad().map(p => '<dist>/<version>/' + p), progress)`, where `progress`
-   sets the width of `.progress .bar`.
-6. It calls `window.Tabby.bootstrap({ packageModules, bootstrapData: { config: connector.loadConfig(),
-   executable: 'web', isFirstWindow: true, windowID: 1, installedPlugins: [], userPluginsPath: '/' },
-   debugMode: false, connector })`. `config` is the unawaited promise, as before.
-7. `.pre-bootstrap-spinner` is removed when that settles, success or not.
+4. The app boots on the web platform with that connector: config through `loadConfig`/`saveConfig`, connections
+   through `createSocket`.
 
 ### `__connector__` (what Tabby calls)
 
@@ -113,8 +100,6 @@ Copied from the Angular app; Tabby's `web-container` depends on every name here.
 | `loadConfig()` | `Promise<string>` | `GET /api/1/configs/<id>` → `content` once per load, then the last saved content. Temporary configs: in-page content, `'{}'` initially |
 | `saveConfig(content)` | `Promise<void>` | Resolves at once; `PATCH /api/1/configs/<id> {content}` after 1 s without another save, keyed to this load's config id (F12). Temporary configs: kept in the page |
 | `getAppVersion()` | `string` | `LoadOptions.version` |
-| `getDistURL()` | `string` | `LoadOptions.distUrl` without a trailing slash |
-| `getPluginsToLoad()` | `string[]` | `tabby-core`, `tabby-settings`, `tabby-terminal`, `tabby-ssh`, `tabby-community-color-schemes`, `tabby-web` in that order where present, then the rest in server order |
 | `createSocket()` | socket | See below |
 
 A connector stays bound to its own load: after the next `load`, its saves are ignored instead of landing in the
@@ -123,9 +108,9 @@ new config.
 API requests send cookies (`credentials: 'include'`) and, for non-GET requests, `X-XSRF-TOKEN` from the
 `XSRF-TOKEN` cookie when it is readable.
 
-### Sockets (what Tabby's `SocketProxy` polyfill calls)
+### Sockets (what the app's web platform calls)
 
-Tabby subscribes to `connect$`, `data$` and `error$`, and calls `connect({host, port})`, `write(chunk)` and
+The app subscribes to `connect$`, `data$` and `error$`, and calls `connect({host, port})`, `write(chunk)` and
 `close(error?)`. Each emitter has `subscribe(fn) → { unsubscribe }`; `close$` exists but Tabby never listens.
 
 `connect({host, port})`:
@@ -155,19 +140,12 @@ open after a config switch.
 
 ## Not verified here
 
-The unit tests use fakes. Not exercised against a real Tabby distribution, gateway or browser:
-
-- That the current `tabby-web-container` still awaits `bootstrapData.config` and only uses the socket and
-  connector members listed above (taken from plan §4.4's reading of Tabby's `web/polyfills.ts`).
-- Loading `terminal.js` as a module script: the dist bundles are still injected as classic scripts, which is what
-  they expect, but the module script itself runs deferred.
-- The real gateway's frame handling, and CSRF/CORS behaviour of the Rust API for split deployments.
+The unit tests use fakes; `bun run test:e2e` drives the real page, API and Tabby app in a browser, without a
+gateway. Not exercised: a real gateway's frame handling, and CSRF/CORS behaviour for split deployments.
 
 ## What the rest of the build needs
 
-- `public/terminal.html` loads `/bridge/terminal.js` as a module script; the spinner styles live in `terminal.html`.
 - The build writes into `public/bridge/` (plan §5), which cargo-leptos copies to `target/site/bridge/`; the server
   serves that at `/bridge/*`.
-- Dockerfile: an `oven/bun` stage running `bun install --frozen-lockfile && bun run build` in `bridge/`, copied
-  into the runtime image.
-- CI: `bun install --frozen-lockfile`, `bun run typecheck`, `bun test`, `bun run build`. ESLint 9 is not set up yet.
+- Dockerfile: an `oven/bun` stage running `bun install --frozen-lockfile && bun run build` in `bridge/`.
+- CI: `bun install --frozen-lockfile`, `bun run typecheck`, `bun test`, `bun run build`.

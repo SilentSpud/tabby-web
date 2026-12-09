@@ -55,28 +55,17 @@ fn enabled() -> BTreeSet<String> {
     out
 }
 
-/// The files the Django container served, as far as the fixtures need them.
+/// Files the settings point at.
 struct Sandbox {
     _dir: tempfile::TempDir,
-    frontend: PathBuf,
     cert: PathBuf,
 }
 
 fn sandbox() -> Sandbox {
     let dir = tempfile::tempdir().unwrap();
-    let frontend = dir.path().join("frontend");
-    std::fs::create_dir_all(&frontend).unwrap();
-    for page in ["index.html", "terminal.html"] {
-        std::fs::write(
-            frontend.join(page),
-            "<html><head><meta content=\"{{backendURL}}\"><title>Tabby</title></head></html>",
-        )
-        .unwrap();
-    }
-    std::fs::write(frontend.join("index.js"), "/* index */").unwrap();
     let cert = dir.path().join("client.pem");
     std::fs::write(&cert, "not a real certificate").unwrap();
-    Sandbox { frontend, cert, _dir: dir }
+    Sandbox { cert, _dir: dir }
 }
 
 fn settings(variant: &str, sb: &Sandbox) -> Settings {
@@ -90,7 +79,6 @@ fn settings(variant: &str, sb: &Sandbox) -> Settings {
         ("SOCIAL_AUTH_GITHUB_SECRET", "gh-secret".to_owned()),
         ("CONNECTION_GATEWAY_AUTH_CERTIFICATE", sb.cert.display().to_string()),
         ("CONNECTION_GATEWAY_AUTH_KEY", sb.cert.display().to_string()),
-        ("FRONTEND_BUILD_DIR", sb.frontend.display().to_string()),
     ]
     .into_iter()
     .collect();

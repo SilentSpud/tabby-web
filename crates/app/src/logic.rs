@@ -1,19 +1,6 @@
 //! The main view's decisions as plain functions, so the F-fixes (plan §4.6) are testable without a browser.
 use crate::api::types::{Config, RoleOffer, UserUpdate, Version};
 
-/// Newest first; strings that aren't semver sort last, in their original order.
-pub fn sort_versions(versions: &mut [Version]) {
-    versions.sort_by(|a, b| {
-        let (pa, pb) = (semver::Version::parse(&a.version).ok(), semver::Version::parse(&b.version).ok());
-        match (pa, pb) {
-            (Some(a), Some(b)) => b.cmp(&a),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        }
-    });
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VersionChoice {
     pub version: Option<Version>,
@@ -117,14 +104,6 @@ mod tests {
 
     fn ver(v: &str) -> Version {
         Version { version: v.into(), plugins: vec![] }
-    }
-
-    #[test]
-    fn versions_sort_newest_first_semver_aware() {
-        let mut v = vec![ver("1.0.9"), ver("nightly"), ver("1.0.200"), ver("1.0.187-nightly.1"), ver("1.0.187")];
-        sort_versions(&mut v);
-        let order: Vec<_> = v.iter().map(|v| v.version.as_str()).collect();
-        assert_eq!(order, ["1.0.200", "1.0.187", "1.0.187-nightly.1", "1.0.9", "nightly"]);
     }
 
     #[test]

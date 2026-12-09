@@ -22,7 +22,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(settings: Settings, db: DatabaseConnection) -> Self {
         let leptos = crate::ui::options();
-        let web = Arc::new(WebAssets::load(&settings, &crate::ui::site_root(&leptos)));
+        let web = Arc::new(WebAssets::load(&crate::ui::site_root(&leptos)));
         let settings = Arc::new(settings);
         let oauth = Arc::new(OAuth::new(settings.clone()));
         AppState { settings, db, web, leptos, oauth }

@@ -65,7 +65,7 @@ pub struct RoleOffer {
 pub struct SessionState {
     pub user: Option<User>,
     pub configs: Vec<Config>,
-    /// Newest first (semver).
+    /// The one bundled app version, or none when the app wasn't built.
     pub versions: Vec<Version>,
     /// Applies to anonymous visitors too (the default role).
     pub connection_limit: Option<u32>,

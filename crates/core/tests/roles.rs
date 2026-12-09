@@ -153,6 +153,10 @@ async fn exercise(url: &str) {
 
     // Removing a role takes its rules and grants with it
     roles::grant(&db, plain.id, power.id, "cli").await.unwrap();
+    roles::grant(&db, staff.id, power.id, "cli").await.unwrap();
+    let grants = |list: &[roles::RoleInfo], id| list.iter().find(|r| r.role.id == id).unwrap().grants;
+    let list = roles::list(&db).await.unwrap();
+    assert_eq!((grants(&list, power.id), grants(&list, ops.id)), (2, 0));
     roles::remove(&db, power.id).await.unwrap();
     assert_eq!(roles::rule::Entity::find().all(&db).await.unwrap().iter().filter(|r| r.role_id == power.id).count(), 0);
     assert_eq!(roles::grant::Entity::find_by_id((plain.id, power.id)).count(&db).await.unwrap(), 0);
