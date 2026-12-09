@@ -65,7 +65,6 @@ Read from the environment, or from `.env` in the working directory.
 | `FRONTEND_URL`, `BACKEND_URL` | unset | Split deployments: where `/` redirects and logins land, and the hosts a login's `next` may point at |
 | `CORS_EXTRA_URL` | `FRONTEND_URL` | Origin allowed to call `/api/1/` with credentials |
 | `SESSION_COOKIE_DOMAIN` | the CORS host | Session cookie domain in split deployments |
-| `ALLOW_TABBY_SH_EMBED` | off | Let `https://tabby.sh` frame this instance and call its API |
 | `APP_DIST_STORAGE` | `file://./app-dist` (image: `file:///app-dist`) | Where Tabby versions live: `file://`, `s3://` or `gs://` |
 | `NPM_REGISTRY` | `https://registry.npmjs.org` | Where `add-version` downloads from |
 | `SOCIAL_AUTH_*` | unset | [Login providers](#authentication-providers) |
@@ -75,7 +74,7 @@ Read from the environment, or from `.env` in the working directory.
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
 | `LEPTOS_SITE_ROOT` and other `LEPTOS_*` | set in the image | Where the UI's compiled assets are |
 
-`GA_ID`, `GA_DOMAIN` and `DOCKERIZE_ARGS` are no longer used; the server logs a warning if they're set.
+`GA_ID`, `GA_DOMAIN`, `DOCKERIZE_ARGS` and `ALLOW_TABBY_SH_EMBED` are no longer used; the server logs a warning if they're set.
 
 ### Authentication providers
 

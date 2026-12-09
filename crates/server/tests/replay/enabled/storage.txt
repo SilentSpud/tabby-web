@@ -49,7 +49,7 @@ split-http/user-cors-frontend
 # user-put-bad-active-config: 400 with only the `active_config` error, no `id`/`config_sync_token` ones (B5, B6)
 # versions: plugins are sorted by name; Django gave the directory listing order (the frontend reorders by its own
 #   load order). The sandbox also lacks the plugin directories; tests/storage.rs checks the set
-# user-cors-tabby-sh: https://tabby.sh is off the CORS list unless ALLOW_TABBY_SH_EMBED (plan §3.8)
+# user-cors-tabby-sh: https://tabby.sh is never on the CORS list (ALLOW_TABBY_SH_EMBED is ignored)
 # user-cors-other-origin: django-cors-headers sent `Access-Control-Allow-Credentials` even for a refused origin;
 #   the CORS layer sends nothing then
 #

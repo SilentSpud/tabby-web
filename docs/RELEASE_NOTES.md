@@ -18,8 +18,11 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 - **Gateway TLS is verified.** The admin connection to a connection gateway now checks the certificate against
   `CONNECTION_GATEWAY_AUTH_CA`, or the system roots, and checks the hostname (B4). Self-signed gateways need the CA
   file, or `CONNECTION_GATEWAY_TLS_INSECURE=1` to keep the old behaviour with a startup warning.
-- **`https://tabby.sh` is no longer trusted by default.** It leaves the CORS allow-list and `frame-ancestors`;
-  `ALLOW_TABBY_SH_EMBED=1` restores it.
+- **`https://tabby.sh` is no longer trusted.** It leaves the CORS allow-list and `frame-ancestors`, and
+  `ALLOW_TABBY_SH_EMBED` is ignored with a startup warning: this fork is a separate app.
+- **`/demo` is gone.** It booted upstream's newest Tabby from `api.tabby.sh`; it now returns 404, and `add-version`
+  no longer downloads `tabby-web-demo`. `/go/privacy-policy` and `/go/terms-of-use` (the hosted tabby.sh service's)
+  are gone too.
 - **Connection limits are roles.** They're seeded on first start from `GITHUB_ELIGIBLE_SPONSORSHIPS` and
   `GITHUB_SPONSORS_MIN_PAYMENT`, which are ignored afterwards; `force_pro` users get the "Unlimited" role. Manage
   roles in the admin zone or with `tabby role`.

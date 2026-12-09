@@ -14,7 +14,7 @@ use crate::storage::{Storage, is_safe_segment};
 use crate::{CoreError, CoreResult};
 
 /// What add-version installs, in the order `add_version.py` listed them.
-pub const PACKAGES: [&str; 10] = [
+pub const PACKAGES: [&str; 9] = [
     "tabby-web-container",
     "tabby-core",
     "tabby-settings",
@@ -24,11 +24,10 @@ pub const PACKAGES: [&str; 10] = [
     "tabby-serial",
     "tabby-telnet",
     "tabby-web",
-    "tabby-web-demo",
 ];
 
 /// Installed beside the plugins but not plugins themselves: the versions list leaves them out.
-pub const NOT_PLUGINS: [&str; 2] = ["tabby-web-container", "tabby-web-demo"];
+pub const NOT_PLUGINS: [&str; 1] = ["tabby-web-container"];
 
 const LIST_TTL: Duration = Duration::from_secs(60);
 /// Per tarball, and for everything one tarball extracts to: far above any real Tabby package.

@@ -1,4 +1,4 @@
-//! Pages outside the Leptos UI: the two Tabby embeds and the `/go/` links (plan §3.8).
+//! Pages outside the Leptos UI: the Tabby embed and the `/go/` links (plan §3.8).
 use std::path::Path as FsPath;
 
 use axum::Router;
@@ -12,23 +12,20 @@ use crate::AppState;
 
 const NOT_FOUND: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n  <title>Not Found</title>\n</head>\n<body>\n  <h1>Not Found</h1><p>The requested resource was not found on this server.</p>\n</body>\n</html>\n";
 
-/// Moved here from the Node SSR server.
-const HARDLINKS: &[(&str, &str)] = &[
-    ("cwd-detection", "https://github.com/Eugeny/tabby/wiki/Shell-working-directory-reporting"),
-    ("privacy-policy", "https://github.com/Eugeny/tabby/wiki/Privacy-Policy-for-Tabby-Web"),
-    ("terms-of-use", "https://github.com/Eugeny/tabby/wiki/Terms-of-Use-of-Tabby-Web"),
-];
+/// Moved here from the Node SSR server. The privacy policy and terms were the hosted tabby.sh service's.
+const HARDLINKS: &[(&str, &str)] =
+    &[("cwd-detection", "https://github.com/SilentSpud/tabby/blob/master/docs/cwd-detection.md")];
+
+/// Only this instance may frame the terminal page.
+const FRAME_POLICY: &str = "frame-ancestors 'self';";
 
 pub struct WebAssets {
     pub terminal: Option<String>,
-    pub demo: Option<String>,
-    /// `Content-Security-Policy` for the pages Tabby embeds.
-    pub frame_policy: String,
 }
 
 impl WebAssets {
-    /// Reads `terminal.html` and `demo.html` from the Leptos site root (copied there from `public/`).
-    pub fn load(settings: &Settings, root: &FsPath) -> Self {
+    /// Reads `terminal.html` from the Leptos site root (copied there from `public/`).
+    pub fn load(_settings: &Settings, root: &FsPath) -> Self {
         let read = |name: &str| {
             let text = std::fs::read_to_string(root.join(name));
             if text.is_err() {
@@ -36,12 +33,7 @@ impl WebAssets {
             }
             text.ok()
         };
-        let frame_policy = if settings.allow_tabby_sh_embed {
-            "frame-ancestors 'self' https://tabby.sh;".to_owned()
-        } else {
-            "frame-ancestors 'self';".to_owned()
-        };
-        WebAssets { terminal: read("terminal.html"), demo: read("demo.html"), frame_policy }
+        WebAssets { terminal: read("terminal.html") }
     }
 }
 
@@ -68,26 +60,18 @@ fn html(page: Option<&String>) -> Response {
     }
 }
 
-fn embeddable(state: &AppState, page: Option<&String>) -> Response {
+fn embeddable(page: Option<&String>) -> Response {
     let mut res = html(page);
     if res.status().is_success() {
         let h = res.headers_mut();
-        h.insert(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_str(&state.web.frame_policy).expect("static policy"),
-        );
-        // `ALLOW-FROM` (Django's /demo value) is ignored by every current browser; the CSP decides
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(FRAME_POLICY));
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     }
     res
 }
 
 async fn terminal(State(state): State<AppState>) -> Response {
-    embeddable(&state, state.web.terminal.as_ref())
-}
-
-async fn demo(State(state): State<AppState>) -> Response {
-    embeddable(&state, state.web.demo.as_ref())
+    embeddable(state.web.terminal.as_ref())
 }
 
 async fn go(Path(key): Path<String>) -> Response {
@@ -98,5 +82,5 @@ async fn go(Path(key): Path<String>) -> Response {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/terminal", get(terminal)).route("/demo", get(demo)).route("/go/{key}", get(go))
+    Router::new().route("/terminal", get(terminal)).route("/go/{key}", get(go))
 }

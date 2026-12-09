@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build src/bridge.ts src/terminal.ts src/demo.ts --outdir ../public/bridge --format esm --target browser --minify --sourcemap=linked && tsc -p tsconfig.build.json",
-    "watch": "bun build src/bridge.ts src/terminal.ts src/demo.ts --outdir ../public/bridge --format esm --target browser --sourcemap=linked --watch",
+    "build": "bun build src/bridge.ts src/terminal.ts --outdir ../public/bridge --format esm --target browser --minify --sourcemap=linked && tsc -p tsconfig.build.json",
+    "watch": "bun build src/bridge.ts src/terminal.ts --outdir ../public/bridge --format esm --target browser --sourcemap=linked --watch",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "test:look": "bun look/capture.ts",

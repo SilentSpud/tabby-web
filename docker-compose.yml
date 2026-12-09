@@ -19,8 +19,6 @@ services:
         # - BACKEND_URL=https://api.tabby.example.com
         # - CORS_EXTRA_URL=https://other-client.example.com
         # - SESSION_COOKIE_DOMAIN=.example.com
-        # Let https://tabby.sh embed this instance and call its API (off by default):
-        # - ALLOW_TABBY_SH_EMBED=1
         #
         # OAuth Providers - uncomment and configure:
         # - SOCIAL_AUTH_GITHUB_KEY=your_github_client_id

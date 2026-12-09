@@ -195,7 +195,7 @@ redirects and where logins land), `BACKEND_URL`, and if needed `CORS_EXTRA_URL` 
 itself is always served by the `tabby` binary now. A login's `next` may only point at this host, `FRONTEND_URL` or
 `BACKEND_URL`; anything else falls back to the default.
 
-`https://tabby.sh` can no longer frame the instance or call its API unless `ALLOW_TABBY_SH_EMBED=1`.
+`https://tabby.sh` can't frame the instance or call its API; `ALLOW_TABBY_SH_EMBED` is ignored with a warning.
 
 ## OAuth Provider Setup
 
@@ -383,7 +383,7 @@ The Rust server uses the same database, tables and rows. Plan for a short downti
    - Remove `DOCKERIZE_ARGS`, `GA_ID` and `GA_DOMAIN` (they're ignored with a warning).
    - If gateways use self-signed certificates, set `CONNECTION_GATEWAY_AUTH_CA` or
      `CONNECTION_GATEWAY_TLS_INSECURE=1` (see [Gateway TLS](#gateway-tls)).
-   - If something relied on `https://tabby.sh` embedding the instance, set `ALLOW_TABBY_SH_EMBED=1`.
+   - Remove `ALLOW_TABBY_SH_EMBED` (ignored with a warning): this fork never trusts `https://tabby.sh`.
    - `GITHUB_ELIGIBLE_SPONSORSHIPS`/`GITHUB_SPONSORS_MIN_PAYMENT` are read once to seed roles.
 3. Run the new image against a copy of the database and look for duplicate accounts:
 

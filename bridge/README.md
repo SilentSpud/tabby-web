@@ -6,7 +6,7 @@ The TypeScript that sits between the Tabby Web page and the Tabby app running in
 
 ```sh
 bun install --frozen-lockfile
-bun run build       # ../public/bridge/{bridge,terminal,demo}.js (+ .map) and dist/types/*.d.ts
+bun run build       # ../public/bridge/{bridge,terminal}.js (+ .map) and dist/types/*.d.ts
 bun run watch       # rebuild on change, unminified
 bun test            # unit tests against a fake WebSocket, fetch, timers and iframe
 bun run typecheck   # tsc --noEmit
@@ -18,7 +18,6 @@ bun run typecheck   # tsc --noEmit
 | --- | --- | --- | --- |
 | `bridge.js` | `src/bridge.ts` | the main page (Leptos), as `<script type="module">` | Creates `window.tabbyBridge`, serves `__connector__` to the iframe, talks to the API and the gateways |
 | `terminal.js` | `src/terminal.ts` | `terminal.html` inside the iframe | Waits for the connector, loads `tabby-web-container` and the plugins from the dist, boots Tabby |
-| `demo.js` | `src/demo.ts` | `demo.html` | Upstream's demo: newest version from `api.tabby.sh`, fixed config, sockets that refuse |
 | `types/bridge.d.ts` | – | the Rust extern block, as a reference | Declarations for the page API |
 
 Entry names are stable (no content hash), so the server can serve them as `/bridge/<name>.js`. Cache them with
@@ -166,8 +165,7 @@ The unit tests use fakes. Not exercised against a real Tabby distribution, gatew
 
 ## What the rest of the build needs
 
-- `public/terminal.html` and `public/demo.html` load `/bridge/terminal.js` and `/bridge/demo.js` as module
-  scripts; the spinner styles live in `terminal.html`.
+- `public/terminal.html` loads `/bridge/terminal.js` as a module script; the spinner styles live in `terminal.html`.
 - The build writes into `public/bridge/` (plan §5), which cargo-leptos copies to `target/site/bridge/`; the server
   serves that at `/bridge/*`.
 - Dockerfile: an `oven/bun` stage running `bun install --frozen-lockfile && bun run build` in `bridge/`, copied

@@ -75,7 +75,7 @@ user, and connect a second account from Settings.
 - [ ] Admin zone as a staff user and as a superuser: users (disable, staff flag, regenerate token, delete), roles
       and rules with preview (superuser only), grants (staff), duplicates and merge, gateways, version install and
       remove, and the audit log showing each change.
-- [ ] `ALLOW_TABBY_SH_EMBED`: without it, https://tabby.sh can no longer embed `/terminal` or `/demo` or call the API.
+- [ ] https://tabby.sh can't embed `/terminal` or call the API, and setting `ALLOW_TABBY_SH_EMBED` only logs a warning.
       Set it if you rely on that.
 
 ## 6. After the cutover

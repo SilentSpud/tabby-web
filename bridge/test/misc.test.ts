@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 import { readCookie } from '../src/bridge'
-import { DemoConnector, DemoSocket } from '../src/demo'
 import { Emitter } from '../src/emitter'
 import { CONNECTOR_READY, REQUEST_CONNECTOR } from '../src/protocol'
 import { compareVersions, sortNewestFirst } from '../src/semver'
@@ -70,22 +69,5 @@ describe('terminal loader', () => {
     expect(got as unknown).toBe(connector)
     expect(parentPosts).toEqual([REQUEST_CONNECTOR])
     expect(listeners.size).toBe(0)
-  })
-})
-
-describe('demo', () => {
-  test('connector serves upstream demo settings and a socket that refuses', async () => {
-    const target: Record<string, unknown> = {}
-    const demo = new DemoConnector(target, '1.0.200')
-    expect(target['tabbyWebDemoDataPath']).toBe('https://api.tabby.sh/app-dist/1.0.200/tabby-web-demo/data')
-    expect(demo.getPluginsToLoad()).toContain('tabby-web-demo')
-    expect(await demo.loadConfig()).toContain('recoverTabs: false')
-
-    const socket = demo.createSocket()
-    expect(socket).toBeInstanceOf(DemoSocket)
-    const errors: string[] = []
-    socket.error$.subscribe(e => { errors.push(e.message) })
-    await socket.connect({ host: 'x', port: 1 })
-    expect(errors[0]).toContain('web demo can\'t actually access Internet')
   })
 })

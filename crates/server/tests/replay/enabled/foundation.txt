@@ -10,7 +10,7 @@ split-https/preflight-user
 split-https/preflight-disallowed-header
 split-http/preflight-user
 split-http/preflight-disallowed-header
-# terminal, demo: tabby.sh leaves frame-ancestors unless ALLOW_TABBY_SH_EMBED (plan §3.8), and /demo sends SAMEORIGIN
+# terminal: tabby.sh is never in frame-ancestors (ALLOW_TABBY_SH_EMBED is ignored); demo: /demo is gone (404)
 # static-asset: built frontend not present in tests; WhiteNoise's `access-control-allow-origin: *` is dropped
 # index-*: the pages are Leptos SSR now, not Angular's index.html (no /about, FRONTEND_URL no longer
 #   redirects /); tests/ui.rs checks their status and headers instead

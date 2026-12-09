@@ -67,7 +67,7 @@ fn sandbox() -> Sandbox {
     let dir = tempfile::tempdir().unwrap();
     let frontend = dir.path().join("frontend");
     std::fs::create_dir_all(&frontend).unwrap();
-    for page in ["index.html", "terminal.html", "demo.html"] {
+    for page in ["index.html", "terminal.html"] {
         std::fs::write(
             frontend.join(page),
             "<html><head><meta content=\"{{backendURL}}\"><title>Tabby</title></head></html>",
