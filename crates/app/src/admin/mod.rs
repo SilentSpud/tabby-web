@@ -60,16 +60,16 @@ pub fn AdminLayout() -> impl IntoView {
                         view! {
                             <div class="adm">
                                 <nav class="adm-rail">
-                                    <a class="adm-back" href="/" rel="external" title="Back to the terminal">
+                                    <a class="adm-back" href="/" rel="external" title=tr!("admin.back")>
                                         <img class="main-logo" src="/logo.svg" alt="Tabby" />
                                     </a>
-                                    <div class="adm-rail-title">"Admin"</div>
-                                    <Section href="/admin/users" icon=Icon::Users label="Users" />
-                                    <Section href="/admin/roles" icon=Icon::Key label="Roles" />
-                                    <Section href="/admin/duplicates" icon=Icon::Merge label="Duplicates" />
-                                    <Section href="/admin/gateways" icon=Icon::Server label="Gateways" />
-                                    <Section href="/admin/versions" icon=Icon::Box label="Versions" />
-                                    <Section href="/admin/audit" icon=Icon::History label="Audit" />
+                                    <div class="adm-rail-title">{tr!("admin.title")}</div>
+                                    <Section href="/admin/users" icon=Icon::Users label=tr!("admin.nav.users") />
+                                    <Section href="/admin/roles" icon=Icon::Key label=tr!("admin.nav.roles") />
+                                    <Section href="/admin/duplicates" icon=Icon::Merge label=tr!("admin.nav.duplicates") />
+                                    <Section href="/admin/gateways" icon=Icon::Server label=tr!("admin.nav.gateways") />
+                                    <Section href="/admin/versions" icon=Icon::Box label=tr!("admin.nav.versions") />
+                                    <Section href="/admin/audit" icon=Icon::History label=tr!("admin.nav.audit") />
                                     <div class="grow"></div>
                                     <div class="adm-rail-me mono">{name}</div>
                                 </nav>
@@ -88,7 +88,7 @@ pub fn AdminLayout() -> impl IntoView {
 }
 
 #[component]
-fn Section(href: &'static str, icon: Icon, label: &'static str) -> impl IntoView {
+fn Section(href: &'static str, icon: Icon, label: String) -> impl IntoView {
     view! {
         <A href=href attr:class="adm-rail-item">
             <Fa i=icon />
@@ -102,12 +102,12 @@ fn Refused(message: String) -> impl IntoView {
     view! {
         <div class="center-page">
             <div class="center-box">
-                <h3>"Admin"</h3>
+                <h3>{tr!("admin.title")}</h3>
                 <p>{message}</p>
-                <p class="text-muted">"The admin zone needs a staff account, signed in through the browser."</p>
+                <p class="text-muted">{tr!("admin.refused")}</p>
                 <a class="btn btn-secondary" href="/" rel="external">
                     <Fa i=Icon::Back />
-                    <span>"Back to Tabby"</span>
+                    <span>{tr!("common.back_to_tabby")}</span>
                 </a>
             </div>
         </div>
@@ -119,8 +119,8 @@ pub fn short_time(t: &str) -> String {
     t.get(..16).map(|s| s.replace('T', " ")).unwrap_or_else(|| t.to_owned())
 }
 
-pub fn yes_no(b: bool) -> &'static str {
-    if b { "yes" } else { "–" }
+pub fn yes_no(b: bool) -> String {
+    if b { tr!("admin.yes") } else { "–".to_owned() }
 }
 
 /// Previous / next for paginated lists.
@@ -128,12 +128,12 @@ pub fn yes_no(b: bool) -> &'static str {
 pub fn Pager(page: RwSignal<u32>, #[prop(into)] pages: Signal<u32>, #[prop(into)] total: Signal<u64>) -> impl IntoView {
     view! {
         <div class="adm-pager">
-            <span class="text-muted">{move || format!("{} total · page {} of {}", total.get(), page.get(), pages.get())}</span>
+            <span class="text-muted">{move || tr!("admin.pager", total = total.get(), page = page.get(), pages = pages.get())}</span>
             <button class="btn btn-semi btn-sm" disabled=move || { page.get() <= 1 } on:click=move |_| page.update(|p| *p -= 1)>
-                "Previous"
+                {tr!("admin.previous")}
             </button>
             <button class="btn btn-semi btn-sm" disabled=move || { page.get() >= pages.get() } on:click=move |_| page.update(|p| *p += 1)>
-                "Next"
+                {tr!("admin.next")}
             </button>
         </div>
     }
@@ -164,7 +164,7 @@ pub fn TypedConfirm(
                         <p>{move || message.get()}</p>
                         <div class="field">
                             <input class="input mono" id="adm-confirm" type="text" autocomplete="off" bind:value=typed />
-                            <label for="adm-confirm">{move || format!("Type {} to confirm", word.get())}</label>
+                            <label for="adm-confirm">{move || tr!("admin.type_to_confirm", word = word.get())}</label>
                         </div>
                     </div>
                     <footer class="dlg-footer">
@@ -179,7 +179,7 @@ pub fn TypedConfirm(
                         >
                             {action}
                         </button>
-                        <button class="btn btn-secondary" on:click=move |_| open.set(false)>"Cancel"</button>
+                        <button class="btn btn-secondary" on:click=move |_| open.set(false)>{tr!("common.cancel")}</button>
                     </footer>
                 }
             }

@@ -24,7 +24,7 @@ pub fn Gateways() -> impl IntoView {
     let save = move |g: GatewayInput| spawn_local(async move { done(admin::save_gateway(g).await.map(|_| ())) });
     let add = move |_| {
         let (Ok(p), Ok(a)) = (port.get_untracked().trim().parse(), admin_port.get_untracked().trim().parse()) else {
-            return error.set(Some("Ports are numbers from 1 to 65535.".into()));
+            return error.set(Some(tr!("admin.gateways.ports_invalid")));
         };
         save(GatewayInput {
             id: None,
@@ -37,14 +37,18 @@ pub fn Gateways() -> impl IntoView {
         host.set(String::new());
     };
     view! {
-        <header class="adm-header"><h3>"Gateways"</h3></header>
+        <header class="adm-header"><h3>{tr!("admin.nav.gateways")}</h3></header>
         <ErrorLine message=error />
         <Transition>
             {move || Suspend::new(async move {
                 match list.await {
                     Ok(list) => view! {
                         <table class="adm-table">
-                            <thead><tr><th>"id"</th><th>"host"</th><th>"port"</th><th>"admin port"</th><th>"tls"</th><th>"enabled"</th><th>"probe"</th><th></th></tr></thead>
+                            <thead><tr>
+                                <th>{tr!("admin.col.id")}</th><th>{tr!("admin.col.host")}</th><th>{tr!("admin.col.port")}</th>
+                                <th>{tr!("admin.col.admin_port")}</th><th>{tr!("admin.col.tls")}</th><th>{tr!("admin.col.enabled")}</th>
+                                <th>{tr!("admin.col.probe")}</th><th></th>
+                            </tr></thead>
                             <tbody>
                                 {list.into_iter().map(|g| {
                                     let id = g.id;
@@ -55,9 +59,9 @@ pub fn Gateways() -> impl IntoView {
                                             <td class="mono">{g.host.clone()}</td>
                                             <td class="mono">{g.port}</td>
                                             <td class="mono">{g.admin_port}</td>
-                                            <td>{if g.secure { "yes" } else { "no" }}</td>
+                                            <td>{if g.secure { tr!("admin.yes") } else { tr!("admin.no") }}</td>
                                             <td>
-                                                <label class="switch"><input type="checkbox" prop:checked=g.enabled on:change=move |_| save(toggle.clone()) /><span class="sr-only">"Enabled"</span></label>
+                                                <label class="switch"><input type="checkbox" prop:checked=g.enabled on:change=move |_| save(toggle.clone()) /><span class="sr-only">{tr!("admin.gateways.enabled")}</span></label>
                                             </td>
                                             <td class="mono">
                                                 <button class="btn btn-semi btn-sm" on:click=move |_| spawn_local(async move {
@@ -66,14 +70,14 @@ pub fn Gateways() -> impl IntoView {
                                                         Err(e) => error.set(Some(api::error_text(&e))),
                                                     }
                                                 })>
-                                                    <Fa i=Icon::Plug /><span>"Probe"</span>
+                                                    <Fa i=Icon::Plug /><span>{tr!("admin.gateways.probe")}</span>
                                                 </button>
                                                 {move || probes.with(|p| p.get(&id).cloned()).map(|r| view! {
                                                     <span class=if r.ok { "text-success" } else { "text-danger" }>{format!(" {} ({} ms)", r.message, r.millis)}</span>
                                                 })}
                                             </td>
                                             <td>
-                                                <button class="btn btn-link btn-sm" title="Remove" on:click=move |_| spawn_local(async move { done(admin::delete_gateway(id).await) })>
+                                                <button class="btn btn-link btn-sm" title=tr!("common.remove") on:click=move |_| spawn_local(async move { done(admin::delete_gateway(id).await) })>
                                                     <Fa i=Icon::Trash />
                                                 </button>
                                             </td>
@@ -88,13 +92,13 @@ pub fn Gateways() -> impl IntoView {
             })}
         </Transition>
         <section class="adm-card adm-form mt-4">
-            <h5>"Add a gateway"</h5>
+            <h5>{tr!("admin.gateways.add_title")}</h5>
             <div class="row">
-                <label class="adm-field grow"><span>"Host"</span><input class="input mono" type="text" placeholder="gw.example.com" bind:value=host /></label>
-                <label class="adm-field"><span>"Port"</span><input class="input mono" type="text" inputmode="numeric" bind:value=port /></label>
-                <label class="adm-field"><span>"Admin port"</span><input class="input mono" type="text" inputmode="numeric" bind:value=admin_port /></label>
+                <label class="adm-field grow"><span>{tr!("admin.gateways.host")}</span><input class="input mono" type="text" placeholder="gw.example.com" bind:value=host /></label>
+                <label class="adm-field"><span>{tr!("admin.gateways.port")}</span><input class="input mono" type="text" inputmode="numeric" bind:value=port /></label>
+                <label class="adm-field"><span>{tr!("admin.gateways.admin_port")}</span><input class="input mono" type="text" inputmode="numeric" bind:value=admin_port /></label>
             </div>
-            <button class="btn btn-primary btn-sm" on:click=add><Fa i=Icon::Plus /><span>"Add"</span></button>
+            <button class="btn btn-primary btn-sm" on:click=add><Fa i=Icon::Plus /><span>{tr!("admin.gateways.add")}</span></button>
         </section>
     }
 }

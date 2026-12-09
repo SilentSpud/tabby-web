@@ -29,8 +29,8 @@ fn Providers(providers: Vec<Provider>) -> impl IntoView {
     if providers.is_empty() {
         return view! {
             <div class="login-view login-none">
-                <p>"No authentication providers configured."</p>
-                <p class="text-muted">"Contact your administrator."</p>
+                <p>{tr!("login.no_providers")}</p>
+                <p class="text-muted">{tr!("login.contact_admin")}</p>
             </div>
         }
         .into_any();
@@ -43,7 +43,7 @@ fn Providers(providers: Vec<Provider>) -> impl IntoView {
                     view! {
                         <a class=format!("btn {}", p.cls) href=format!("/api/1/auth/social/login/{}", p.id) rel="external">
                             <Fa i=Icon::for_provider(&p.icon) />
-                            <span>"Log in with " {p.name}</span>
+                            <span>{tr!("login.log_in_with", name = p.name)}</span>
                         </a>
                     }
                 })

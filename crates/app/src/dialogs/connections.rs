@@ -15,9 +15,9 @@ pub fn ConnectionList() -> impl IntoView {
                     <Fa i=Icon::Circle class="text-success" />
                     <div class="grow mono">
                         <div>{format!("{}:{}", socket.host, socket.port)}</div>
-                        <div class="text-muted">"via " {socket.url.clone().unwrap_or_else(|| "custom gateway".into())}</div>
+                        <div class="text-muted">{tr!("connections.via", url = socket.url.clone().unwrap_or_else(|| tr!("connections.custom_gateway")))}</div>
                     </div>
-                    <button class="btn btn-link" title="Close connection" on:click=move |_| bridge::close_socket(socket.id)>
+                    <button class="btn btn-link" title=tr!("connections.close") on:click=move |_| bridge::close_socket(socket.id)>
                         <Fa i=Icon::Close />
                     </button>
                 </div>

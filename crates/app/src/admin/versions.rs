@@ -28,14 +28,14 @@ pub fn Versions() -> impl IntoView {
         });
     };
     view! {
-        <header class="adm-header"><h3>"Versions"</h3></header>
+        <header class="adm-header"><h3>{tr!("admin.nav.versions")}</h3></header>
         <ErrorLine message=error />
         <section class="adm-card adm-form">
-            <h5>"Install a version"</h5>
+            <h5>{tr!("admin.versions.install_title")}</h5>
             <div class="row">
-                <input class="input mono grow" type="text" placeholder="1.0.200" aria-label="Version" bind:value=wanted />
+                <input class="input mono grow" type="text" placeholder="1.0.200" aria-label=tr!("admin.versions.version") bind:value=wanted />
                 <button class="btn btn-primary btn-sm" disabled=move || job.with(|j| j.as_ref().is_some_and(|j| j.state == JobState::Running)) on:click=install>
-                    <Fa i=Icon::Plus /><span>"Install"</span>
+                    <Fa i=Icon::Plus /><span>{tr!("admin.versions.install")}</span>
                 </button>
             </div>
             {move || job.get().map(|j| view! {
@@ -50,7 +50,7 @@ pub fn Versions() -> impl IntoView {
                 match list.await {
                     Ok(list) => view! {
                         <table class="adm-table mt-4">
-                            <thead><tr><th>"version"</th><th>"plugins"</th><th>"size"</th><th>"installed"</th><th></th></tr></thead>
+                            <thead><tr><th>{tr!("admin.col.version")}</th><th>{tr!("admin.col.plugins")}</th><th>{tr!("admin.col.size")}</th><th>{tr!("admin.col.installed")}</th><th></th></tr></thead>
                             <tbody>
                                 {list.into_iter().map(|v| {
                                     let name = v.version.clone();
@@ -61,7 +61,7 @@ pub fn Versions() -> impl IntoView {
                                             <td class="mono">{v.size.map(|s| format!("{:.1} MB", s as f64 / 1e6)).unwrap_or_default()}</td>
                                             <td class="mono">{v.installed_at.as_deref().map(short_time).unwrap_or_default()}</td>
                                             <td>
-                                                <button class="btn btn-link btn-sm" title="Remove" on:click=move |_| {
+                                                <button class="btn btn-link btn-sm" title=tr!("common.remove") on:click=move |_| {
                                                     removing.set(name.clone());
                                                     remove_open.set(true);
                                                 }>
@@ -81,8 +81,8 @@ pub fn Versions() -> impl IntoView {
         <TypedConfirm
             open=remove_open
             word=removing
-            message=Signal::derive(move || format!("Remove Tabby {} from this server? Configs that use it fall back to the newest version.", removing.get()))
-            action="Remove version"
+            message=Signal::derive(move || tr!("admin.versions.remove_confirm", version = removing.get()))
+            action=tr!("admin.versions.remove")
             on_confirm=move || spawn_local(async move {
                 match admin::delete_version(removing.get_untracked()).await {
                     Ok(()) => refresh.update(|n| *n += 1),

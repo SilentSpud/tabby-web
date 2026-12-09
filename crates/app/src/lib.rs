@@ -1,11 +1,24 @@
 //! The Leptos UI (plan §4): server-rendered by the `ssr` build, hydrated by the `hydrate` (WASM) build.
 #![recursion_limit = "256"]
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+/// A UI string from `locales/`, in the locale this page renders in (see [`i18n`]).
+macro_rules! tr {
+    ($key:literal) => {
+        rust_i18n::t!($key, locale = $crate::i18n::current()).into_owned()
+    };
+    ($key:literal, $($args:tt)+) => {
+        rust_i18n::t!($key, locale = $crate::i18n::current(), $($args)+).into_owned()
+    };
+}
+
 pub mod admin;
 pub mod api;
 pub mod bridge;
 pub mod browser;
 pub mod dialogs;
+pub mod i18n;
 pub mod logic;
 pub mod login;
 pub mod main_view;
@@ -56,9 +69,9 @@ fn NotFound() -> impl IntoView {
     view! {
         <div class="center-page">
             <div class="center-box">
-                <h3>"Not found"</h3>
-                <p class="text-muted">"The requested page was not found on this server."</p>
-                <a class="btn btn-secondary" href="/" rel="external">"Back to Tabby"</a>
+                <h3>{tr!("app.not_found")}</h3>
+                <p class="text-muted">{tr!("app.not_found_text")}</p>
+                <a class="btn btn-secondary" href="/" rel="external">{tr!("common.back_to_tabby")}</a>
             </div>
         </div>
     }

@@ -75,12 +75,12 @@ pub fn UpgradeDialog(open: RwSignal<bool>) -> impl IntoView {
     view! {
         <Dialog open class="dlg-upgrade">
             <DialogHeader>
-                <h3>"Connection limit reached"</h3>
+                <h3>{tr!("upgrade.title")}</h3>
             </DialogHeader>
             <div class="dlg-body">
-                <p>"You can have " <strong>{move || logic::limit_text(ctx.limit.get())}</strong> " open at the same time."</p>
+                <p>{crate::i18n::before(&tr!("upgrade.limit"), "limit")} <strong>{move || logic::limit_text(ctx.limit.get())}</strong> {crate::i18n::after(&tr!("upgrade.limit"), "limit")}</p>
                 <Show when=move || !offers().is_empty()>
-                    <h5>"Get more"</h5>
+                    <h5>{tr!("upgrade.get_more")}</h5>
                     <div class="list mb-3">
                         <For each=offers key=|o| o.name.clone() let:o>
                             <div class="list-row">
@@ -93,7 +93,7 @@ pub fn UpgradeDialog(open: RwSignal<bool>) -> impl IntoView {
                                     <div>{o.upgrade_text.clone()}</div>
                                 </div>
                                 {o.upgrade_url.clone().map(|url| view! {
-                                    <a class="btn btn-primary btn-sm" href=url target="_blank" rel="noopener">"Open"</a>
+                                    <a class="btn btn-primary btn-sm" href=url target="_blank" rel="noopener">{tr!("upgrade.open")}</a>
                                 })}
                             </div>
                         </For>
@@ -101,7 +101,7 @@ pub fn UpgradeDialog(open: RwSignal<bool>) -> impl IntoView {
                     <Show when=github_link>
                         <a class="btn btn-info mb-3" href="/api/1/auth/social/login/github" rel="external">
                             <Fa i=Icon::Github />
-                            <span>"Connect your GitHub account to link a sponsorship"</span>
+                            <span>{tr!("upgrade.connect_github")}</span>
                         </a>
                     </Show>
                 </Show>
@@ -109,15 +109,15 @@ pub fn UpgradeDialog(open: RwSignal<bool>) -> impl IntoView {
                 <Show when=move || open.get() && !browser::flag(false, SKIPPED)>
                     <button class="btn btn-warning w-100 mb-3" on:click=skip>
                         <Fa i=Icon::Gift />
-                        <span>"Skip - just this one time"</span>
+                        <span>{tr!("upgrade.skip")}</span>
                     </button>
                 </Show>
-                <p>"You can also close an open connection below to free up a slot."</p>
+                <p>{tr!("upgrade.close_hint")}</p>
                 <ConnectionList />
             </div>
             <footer class="dlg-footer">
                 <div class="grow"></div>
-                <button class="btn btn-secondary" on:click=move |_| open.set(false)>"Close"</button>
+                <button class="btn btn-secondary" on:click=move |_| open.set(false)>{tr!("common.close")}</button>
             </footer>
         </Dialog>
     }

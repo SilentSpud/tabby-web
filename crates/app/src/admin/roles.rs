@@ -14,17 +14,17 @@ pub fn Roles() -> impl IntoView {
     let me = expect_context::<AdminMe>().0;
     view! {
         <header class="adm-header">
-            <h3>"Roles"</h3>
-            <span class="text-muted">"The most generous role a user has sets their connection limit."</span>
+            <h3>{tr!("admin.nav.roles")}</h3>
+            <span class="text-muted">{tr!("admin.roles.help")}</span>
         </header>
-        {(!me.is_superuser).then(|| view! { <p class="alert alert-warning"><Fa i=Icon::Warning /><span>"Read only: changing roles needs a superuser."</span></p> })}
+        {(!me.is_superuser).then(|| view! { <p class="alert alert-warning"><Fa i=Icon::Warning /><span>{tr!("admin.roles.read_only")}</span></p> })}
         <Transition>
             {move || Suspend::new(async move {
                 match roles.await {
                     Ok(list) => view! {
                         <div class="adm-grid">
                             {list.into_iter().map(|r| view! { <RoleCard role=r refresh /> }).collect_view()}
-                            <RoleForm input=RoleInput::default() refresh title="New role" />
+                            <RoleForm input=RoleInput::default() refresh title=tr!("admin.roles.new") />
                         </div>
                     }.into_any(),
                     Err(e) => view! { <p class="text-danger">{api::error_text(&e)}</p> }.into_any(),
@@ -59,27 +59,27 @@ fn RoleCard(role: Role, refresh: RwSignal<u32>) -> impl IntoView {
         <section class="adm-card">
             <h5>
                 {role.name.clone()}
-                {role.is_default.then(|| view! { <span class="badge">"default"</span> })}
+                {role.is_default.then(|| view! { <span class="badge">{tr!("admin.roles.default")}</span> })}
                 <small class="text-muted mono">" · " {logic::limit_text(role.max_connections)}</small>
             </h5>
             <ErrorLine message=error />
             <details>
-                <summary>"Edit"</summary>
-                <RoleForm input refresh title="" />
+                <summary>{tr!("admin.roles.edit")}</summary>
+                <RoleForm input refresh title=String::new() />
                 {(!role.is_default).then(|| view! {
                     <button class="btn btn-danger btn-sm mt-2" on:click=move |_| spawn_local(async move { done(admin::delete_role(id).await) })>
-                        <Fa i=Icon::Trash /><span>"Delete role"</span>
+                        <Fa i=Icon::Trash /><span>{tr!("admin.roles.delete")}</span>
                     </button>
                 })}
             </details>
-            <h6 class="mt-3">"Rules"</h6>
+            <h6 class="mt-3">{tr!("admin.roles.rules")}</h6>
             <div class="list">
                 {role.rules.iter().map(|rule| {
                     let rid = rule.id;
                     view! {
                         <div class="list-row">
                             <span class="mono grow">{format!("{} {}", rule.kind, rule.params)}</span>
-                            <button class="btn btn-link btn-sm" title="Remove rule" on:click=move |_| spawn_local(async move { done(admin::remove_rule(rid).await) })>
+                            <button class="btn btn-link btn-sm" title=tr!("admin.roles.remove_rule") on:click=move |_| spawn_local(async move { done(admin::remove_rule(rid).await) })>
                                 <Fa i=Icon::Close />
                             </button>
                         </div>
@@ -93,7 +93,7 @@ fn RoleCard(role: Role, refresh: RwSignal<u32>) -> impl IntoView {
                     <option value="staff">"staff"</option>
                     <option value="logged_in">"logged_in"</option>
                 </select>
-                <input class="input mono grow" type="text" aria-label="Rule parameters (JSON)" bind:value=params />
+                <input class="input mono grow" type="text" aria-label=tr!("admin.roles.rule_params") bind:value=params />
             </div>
             <div class="row mt-2">
                 <button class="btn btn-semi btn-sm" on:click=move |_| spawn_local(async move {
@@ -101,15 +101,15 @@ fn RoleCard(role: Role, refresh: RwSignal<u32>) -> impl IntoView {
                         Ok(names) => preview.set(Some(names)),
                         Err(e) => error.set(Some(api::error_text(&e))),
                     }
-                })>"Preview"</button>
+                })>{tr!("admin.roles.preview")}</button>
                 <button class="btn btn-primary btn-sm" on:click=move |_| spawn_local(async move {
                     done(admin::add_rule(id, kind.get_untracked(), params.get_untracked()).await.map(|_| ()))
-                })>"Add rule"</button>
+                })>{tr!("admin.roles.add_rule")}</button>
             </div>
             <Show when=move || preview.with(Option::is_some)>
-                <p class="text-muted mono">"Matches: " {move || preview.get().map(|p| if p.is_empty() { "nobody".into() } else { p.join(", ") })}</p>
+                <p class="text-muted mono">{move || preview.get().map(|p| tr!("admin.roles.matches", names = if p.is_empty() { tr!("admin.roles.nobody") } else { p.join(", ") }))}</p>
             </Show>
-            <h6 class="mt-3">"Manual grants"</h6>
+            <h6 class="mt-3">{tr!("admin.roles.grants")}</h6>
             <div class="list">
                 {role.grants.iter().map(|g| {
                     let uid = g.user_id;
@@ -117,7 +117,7 @@ fn RoleCard(role: Role, refresh: RwSignal<u32>) -> impl IntoView {
                         <div class="list-row">
                             <span class="grow">{g.username.clone()}</span>
                             <span class="text-muted mono">{g.granted_by.clone().unwrap_or_default()} " " {short_time(&g.granted_at)}</span>
-                            <button class="btn btn-link btn-sm" title="Revoke" on:click=move |_| spawn_local(async move { done(admin::revoke(id, uid).await) })>
+                            <button class="btn btn-link btn-sm" title=tr!("admin.roles.revoke") on:click=move |_| spawn_local(async move { done(admin::revoke(id, uid).await) })>
                                 <Fa i=Icon::Close />
                             </button>
                         </div>
@@ -125,17 +125,17 @@ fn RoleCard(role: Role, refresh: RwSignal<u32>) -> impl IntoView {
                 }).collect_view()}
             </div>
             <div class="row mt-2">
-                <input class="input grow" type="text" placeholder="username" aria-label="Username to grant" bind:value=grantee />
+                <input class="input grow" type="text" placeholder=tr!("admin.col.username") aria-label=tr!("admin.roles.grantee") bind:value=grantee />
                 <button class="btn btn-semi btn-sm" on:click=move |_| spawn_local(async move {
                     done(admin::grant(id, grantee.get_untracked()).await.map(|_| ()))
-                })>"Grant"</button>
+                })>{tr!("admin.roles.grant")}</button>
             </div>
         </section>
     }
 }
 
 #[component]
-fn RoleForm(input: RoleInput, refresh: RwSignal<u32>, title: &'static str) -> impl IntoView {
+fn RoleForm(input: RoleInput, refresh: RwSignal<u32>, title: String) -> impl IntoView {
     let id = input.id;
     let name = RwSignal::new(input.name);
     let description = RwSignal::new(input.description);
@@ -151,7 +151,7 @@ fn RoleForm(input: RoleInput, refresh: RwSignal<u32>, title: &'static str) -> im
             n => match n.parse() {
                 Ok(n) => Some(n),
                 Err(_) => {
-                    return error.set(Some("The limit is a whole number, or empty for unlimited.".into()));
+                    return error.set(Some(tr!("admin.roles.limit_invalid")));
                 }
             },
         };
@@ -171,7 +171,8 @@ fn RoleForm(input: RoleInput, refresh: RwSignal<u32>, title: &'static str) -> im
             }
         });
     };
-    let field = |label: &'static str, sig: RwSignal<String>, ph: &'static str| {
+    let titled = !title.is_empty();
+    let field = |label: String, sig: RwSignal<String>, ph: String| {
         view! {
             <label class="adm-field">
                 <span>{label}</span>
@@ -180,16 +181,16 @@ fn RoleForm(input: RoleInput, refresh: RwSignal<u32>, title: &'static str) -> im
         }
     };
     view! {
-        <div class=if title.is_empty() { "adm-form" } else { "adm-card adm-form" }>
-            {(!title.is_empty()).then(|| view! { <h5>{title}</h5> })}
+        <div class=if titled { "adm-card adm-form" } else { "adm-form" }>
+            {titled.then(move || view! { <h5>{title}</h5> })}
             <ErrorLine message=error />
-            {field("Name", name, "")}
-            {field("Description", description, "")}
-            {field("Max connections", limit, "unlimited")}
-            {field("Upgrade text", text, "Shown in the upgrade dialog")}
-            {field("Upgrade link", url, "https://…")}
-            <label class="switch"><input type="checkbox" bind:checked=is_default /><span>"Default role (applies to everyone)"</span></label>
-            <button class="btn btn-primary btn-sm mt-2" on:click=save>"Save"</button>
+            {field(tr!("admin.roles.name"), name, String::new())}
+            {field(tr!("admin.roles.description"), description, String::new())}
+            {field(tr!("admin.roles.max_connections"), limit, tr!("admin.roles.unlimited"))}
+            {field(tr!("admin.roles.upgrade_text"), text, tr!("admin.roles.upgrade_text_placeholder"))}
+            {field(tr!("admin.roles.upgrade_link"), url, "https://…".to_owned())}
+            <label class="switch"><input type="checkbox" bind:checked=is_default /><span>{tr!("admin.roles.is_default")}</span></label>
+            <button class="btn btn-primary btn-sm mt-2" on:click=save>{tr!("admin.roles.save")}</button>
         </div>
     }
 }

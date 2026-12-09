@@ -29,9 +29,9 @@ fn LoadError(message: String) -> impl IntoView {
     view! {
         <div class="center-page">
             <div class="center-box">
-                <h3>"Tabby Web couldn't load"</h3>
+                <h3>{tr!("main.load_error")}</h3>
                 <p class="text-muted">{message}</p>
-                <a class="btn btn-secondary" href="/" rel="external">"Try again"</a>
+                <a class="btn btn-secondary" href="/" rel="external">{tr!("main.try_again")}</a>
             </div>
         </div>
     }
@@ -60,27 +60,27 @@ fn Main(state: SessionState) -> impl IntoView {
                 <img class="main-logo" src="/logo.svg" alt="Tabby" />
                 <div class="main-rail-spacer"></div>
                 <Show when=is_staff>
-                    <a class="main-rail-btn" href="/admin" rel="external" title="Admin">
+                    <a class="main-rail-btn" href="/admin" rel="external" title=tr!("main.admin")>
                         <Fa i=Icon::Shield class="fa-lg" />
                     </a>
                 </Show>
-                <button class="main-rail-btn" title="Manage configs" on:click=move |_| config_open.set(true)>
+                <button class="main-rail-btn" title=tr!("main.manage_configs") on:click=move |_| config_open.set(true)>
                     <Fa i=Icon::File class="fa-lg" />
                 </button>
                 <Show
                     when=logged_in
                     fallback=|| {
                         view! {
-                            <a class="main-rail-btn main-rail-gap" href="/login" rel="external" title="Log in">
+                            <a class="main-rail-btn main-rail-gap" href="/login" rel="external" title=tr!("main.log_in")>
                                 <Fa i=Icon::SignIn class="fa-lg" />
                             </a>
                         }
                     }
                 >
-                    <button class="main-rail-btn" title="Settings" on:click=move |_| settings_open.set(true)>
+                    <button class="main-rail-btn" title=tr!("main.settings") on:click=move |_| settings_open.set(true)>
                         <Fa i=Icon::Gear class="fa-lg" />
                     </button>
-                    <button class="main-rail-btn main-rail-gap" title="Log out" on:click=|_| browser::logout()>
+                    <button class="main-rail-btn main-rail-gap" title=tr!("main.log_out") on:click=|_| browser::logout()>
                         <Fa i=Icon::SignOut class="fa-lg" />
                     </button>
                 </Show>
@@ -93,9 +93,9 @@ fn Main(state: SessionState) -> impl IntoView {
                     <div class="alert alert-warning">
                         <Fa i=Icon::Warning />
                         <div>
-                            "You haven't added any Tabby versions, see here "
-                            <a href=VERSIONS_HELP target="_blank" rel="noopener">"for instructions"</a>
-                            "."
+                            {crate::i18n::before(&tr!("main.no_versions"), "link")}
+                            <a href=VERSIONS_HELP target="_blank" rel="noopener">{tr!("main.no_versions_link")}</a>
+                            {crate::i18n::after(&tr!("main.no_versions"), "link")}
                         </div>
                     </div>
                 </Show>
@@ -103,15 +103,14 @@ fn Main(state: SessionState) -> impl IntoView {
                     <div class="alert alert-warning">
                         <Fa i=Icon::Warning />
                         <div>
-                            "You've last used this config with Tabby v" {move || ctx.missing.get().unwrap_or_default()}
-                            ", which is no longer available on this server."
+                            {crate::i18n::before(&tr!("main.missing_version"), "version")} {move || ctx.missing.get().unwrap_or_default()} {crate::i18n::after(&tr!("main.missing_version"), "version")}
                         </div>
                     </div>
                 </Show>
                 <Show when=move || ctx.show_app.get() && !logged_in()>
                     <div class="alert alert-warning">
                         <Fa i=Icon::Save />
-                        <div>"To save profiles and settings, " <a href="/login" rel="external">"log in"</a> "."</div>
+                        <div>{crate::i18n::before(&tr!("main.save_hint"), "link")} <a href="/login" rel="external">{tr!("main.save_hint_link")}</a> {crate::i18n::after(&tr!("main.save_hint"), "link")}</div>
                     </div>
                 </Show>
             </div>
@@ -179,6 +178,6 @@ fn register_bridge(ctx: AppCtx, upgrade_open: RwSignal<bool>) {
             }
             promise
         },
-        move |message| ctx.error.set(Some(format!("Couldn't save the config: {message}"))),
+        move |message| ctx.error.set(Some(tr!("main.save_failed", message = message))),
     );
 }

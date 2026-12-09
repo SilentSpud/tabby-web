@@ -147,6 +147,27 @@ cargo test --workspace
 bun run --cwd bridge typecheck && bun test --cwd bridge
 ```
 
+# Translations
+
+The UI's text lives in `crates/app/locales/`, one YAML file per locale, read at compile time by
+[rust-i18n](https://github.com/longbridge/rust-i18n). `en.yml` is the English source; the other files use the
+desktop app's codes (`de-DE.yml`, `pt-BR.yml`, ...) and hold only the keys they translate. A missing key falls back
+to English.
+
+* **Edit or add a translation**: copy the key from `en.yml` into the locale's file, under the same nesting, and keep
+  every `%{placeholder}`. Add the file if the locale has none yet.
+* **Add a UI string**: put it in `en.yml`, grouped by area, and render it with `tr!("area.key")` (or
+  `tr!("area.key", name = value)`). `cargo test -p tabby-app` fails when a used key is missing from `en.yml`, or a
+  translation has a key or placeholders English doesn't.
+* **Add a language**: add its code and native name to `LANGUAGES` in `crates/app/src/i18n.rs`.
+* **Seed from the desktop app**: `python3 scripts/seed_translations.py ../tabby/locale` copies a translation from the
+  app's `.po` catalogs wherever the English text is exactly one of their `msgid`s. Keys already in a locale file are
+  kept, so it is safe to re-run.
+
+The server picks the locale from the `tabby-lang` cookie (set by the language menu in Settings), else the browser's
+`Accept-Language`, else `en-US`, and writes it into `<html lang>`, which the browser side reads back so hydration
+renders the same text.
+
 # Security
 
 * SSH and Telnet traffic passes through a connection gateway. It's encrypted in transit, and Tabby Web verifies the

@@ -30,6 +30,22 @@ fn cookie(name: &str) -> Option<String> {
     })
 }
 
+/// Remembers the picked UI language for a year and reloads, so the server renders the page in it.
+pub fn set_language(code: &str) {
+    #[cfg(feature = "hydrate")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(code) = crate::i18n::supported(code) else { return };
+        let Some(w) = web_sys::window() else { return };
+        if let Some(doc) = w.document().and_then(|d| d.dyn_into::<web_sys::HtmlDocument>().ok()) {
+            let _ = doc.set_cookie(&format!("{}={code}; Path=/; Max-Age=31536000; SameSite=Lax", crate::i18n::COOKIE));
+        }
+        let _ = w.location().reload();
+    }
+    #[cfg(not(feature = "hydrate"))]
+    let _ = code;
+}
+
 pub fn copy_to_clipboard(text: String) {
     #[cfg(feature = "hydrate")]
     if let Some(w) = web_sys::window() {

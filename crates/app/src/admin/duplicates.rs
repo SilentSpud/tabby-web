@@ -35,28 +35,32 @@ pub fn Duplicates() -> impl IntoView {
     };
     view! {
         <header class="adm-header">
-            <h3>"Duplicates"</h3>
-            <span class="text-muted">"Accounts with the same verified email, or the same name on one provider."</span>
+            <h3>{tr!("admin.nav.duplicates")}</h3>
+            <span class="text-muted">{tr!("admin.duplicates.help")}</span>
         </header>
         <ErrorLine message=error />
         <Show when=move || result.with(Option::is_some)>
-            {move || result.get().map(|(loser, r)| view! {
-                <div class="alert alert-success">
-                    <Fa i=Icon::Check />
-                    <div>
-                        <div>{format!("Merged {loser} into #{}: {} configs and {} logins moved.", r.survivor_id, r.moved_configs, r.moved_social)}</div>
-                        <div>"Tell " {loser} " their old sync token stops working: " <span class="mono adm-token">{r.loser_token}</span></div>
+            {move || result.get().map(|(loser, r)| {
+                let (tell_before, tell_after) =
+                    crate::i18n::around(&tr!("admin.duplicates.tell", name = loser.clone()), "token");
+                view! {
+                    <div class="alert alert-success">
+                        <Fa i=Icon::Check />
+                        <div>
+                            <div>{tr!("admin.duplicates.merged", name = loser, id = r.survivor_id, configs = r.moved_configs, logins = r.moved_social)}</div>
+                            <div>{tell_before} <span class="mono adm-token">{r.loser_token}</span> {tell_after}</div>
+                        </div>
                     </div>
-                </div>
+                }
             })}
         </Show>
         <Transition>
             {move || Suspend::new(async move {
                 match pairs.await {
-                    Ok(list) if list.is_empty() => view! { <p class="text-muted">"No duplicates found."</p> }.into_any(),
+                    Ok(list) if list.is_empty() => view! { <p class="text-muted">{tr!("admin.duplicates.none")}</p> }.into_any(),
                     Ok(list) => view! {
                         <table class="adm-table">
-                            <thead><tr><th>"account a"</th><th>"account b"</th><th>"why"</th><th>"merge"</th></tr></thead>
+                            <thead><tr><th>{tr!("admin.duplicates.account_a")}</th><th>{tr!("admin.duplicates.account_b")}</th><th>{tr!("admin.duplicates.why")}</th><th>{tr!("admin.duplicates.merge_col")}</th></tr></thead>
                             <tbody>
                                 {list.into_iter().map(|p| {
                                     let (a1, b1, a2, b2) = (p.a.clone(), p.b.clone(), p.a.clone(), p.b.clone());
@@ -67,10 +71,10 @@ pub fn Duplicates() -> impl IntoView {
                                             <td class="text-muted">{p.reason}</td>
                                             <td class="adm-actions">
                                                 <button class="btn btn-semi btn-sm" on:click=move |_| pick(b1.clone(), a1.clone())>
-                                                    {format!("keep {}", p.a.username)}
+                                                    {tr!("admin.duplicates.keep", name = p.a.username)}
                                                 </button>
                                                 <button class="btn btn-semi btn-sm" on:click=move |_| pick(a2.clone(), b2.clone())>
-                                                    {format!("keep {}", p.b.username)}
+                                                    {tr!("admin.duplicates.keep", name = p.b.username)}
                                                 </button>
                                             </td>
                                         </tr>
@@ -86,11 +90,10 @@ pub fn Duplicates() -> impl IntoView {
         <TypedConfirm
             open=confirm_open
             word=Signal::derive(move || pending.get().map(|(l, _)| l.username).unwrap_or_default())
-            message=Signal::derive(move || pending.get().map(|(l, s)| format!(
-                "Move {}'s configs and logins to {}, then delete {}? The survivor keeps its own sync token.",
-                l.username, s.username, l.username
+            message=Signal::derive(move || pending.get().map(|(l, s)| tr!(
+                "admin.duplicates.confirm", loser = l.username, survivor = s.username
             )).unwrap_or_default())
-            action="Merge"
+            action=tr!("admin.duplicates.merge")
             on_confirm=merge
         />
     }
@@ -100,6 +103,6 @@ pub fn Duplicates() -> impl IntoView {
 fn UserCell(u: AdminUser) -> impl IntoView {
     view! {
         <a href=format!("/admin/users/{}", u.id)>{u.username}</a>
-        <div class="text-muted mono">{format!("#{} · {} · {} configs · joined {}", u.id, u.email, u.config_count, short_time(&u.date_joined))}</div>
+        <div class="text-muted mono">{tr!("admin.duplicates.user", id = u.id, email = u.email, configs = u.config_count, joined = short_time(&u.date_joined))}</div>
     }
 }
