@@ -11,11 +11,19 @@ RUN bun install --frozen-lockfile
 COPY bridge/ ./
 RUN mkdir -p ../public/bridge && bun run build
 
+# Only vendor/tabby's manifests, so its dependencies install again only when they change
+FROM --platform=$BUILDPLATFORM oven/bun:1 AS webapp-manifests
+WORKDIR /src
+COPY vendor/tabby/ vendor/tabby/
+RUN find vendor/tabby -type f ! -name package.json ! -name bun.lock ! -path 'vendor/tabby/patches/*' -delete \
+    && find vendor/tabby -type d -empty -delete
+
 # The Tabby app, from the vendor/tabby submodule (`git submodule update --init` before building the image)
 FROM --platform=$BUILDPLATFORM oven/bun:1 AS webapp
 WORKDIR /src
-COPY vendor/tabby/ vendor/tabby/
+COPY --from=webapp-manifests /src/vendor/tabby/ vendor/tabby/
 RUN cd vendor/tabby && bun install --frozen-lockfile
+COPY vendor/tabby/ vendor/tabby/
 COPY webapp/ webapp/
 RUN cd webapp && bun run build && test -f ../public/tabby-app/version.json
 
@@ -41,21 +49,28 @@ ENV LEPTOS_OUTPUT_NAME=tabby-web
 WORKDIR /src
 
 FROM chef AS planner
-COPY . .
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
 RUN cargo chef prepare --recipe-path recipe.json
 
 # ----
 
 FROM chef AS site
 COPY --from=planner /src/recipe.json recipe.json
-RUN cargo chef cook --profile wasm-release --target wasm32-unknown-unknown --target-dir target/front \
+# The RUSTFLAGS `cargo leptos build --split` sets, or every dependency is built again there
+RUN RUSTFLAGS="-Clink-args=--emit-relocs" cargo chef cook --profile wasm-release --target wasm32-unknown-unknown --target-dir target/front \
         -p tabby-app --no-default-features --features hydrate --recipe-path recipe.json
-COPY . .
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY style/ style/
+COPY public/ public/
 COPY --from=bridge /src/public/bridge public/bridge
 COPY --from=webapp /src/public/tabby-app public/tabby-app
-# --split: the admin routes are lazy and ship as their own WASM chunks
-RUN cargo leptos build --release --split --frontend-only --cargo-locked \
-    && test -d target/site/pkg
+# --split: the admin routes are lazy and ship as their own WASM chunks. --precompress writes the .br/.gz
+# siblings the server sends to browsers that accept them; already-compressed formats don't need them
+RUN cargo leptos build --release --split --precompress --frontend-only --cargo-locked \
+    && test -d target/site/pkg \
+    && find target/site -regextype egrep -regex '.*\.(woff2?|png|jpe?g|gif|webp|ico)\.(br|gz)' -delete
 
 # ----
 
@@ -77,7 +92,8 @@ ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
     CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
 COPY --from=planner /src/recipe.json recipe.json
 RUN cargo chef cook --release --locked --target "$(cat /triple)" -p tabby-server --recipe-path recipe.json
-COPY . .
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
 RUN cargo build --release --locked --target "$(cat /triple)" -p tabby-server --bin tabby \
     && cp "target/$(cat /triple)/release/tabby" /tabby
 
