@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Seed crates/app/locales/<code>.yml from the desktop app's gettext catalogs.
+"""Seed crates/app/locales/<code>.yml from the desktop app's JSON catalogs.
 
-A key is seeded when its English text in en.yml is exactly a msgid of <tabby>/locale/<code>.po with a non-empty,
-non-fuzzy msgstr. Nothing else is translated. Keys already in a locale file are kept, so hand edits survive a re-run.
+A key is seeded when its English text in en.yml is exactly a key of <tabby>/locale/<code>.json (a flat map from the
+English source text to its translation). Nothing else is translated. Keys already in a locale file are kept, so hand
+edits survive a re-run.
 
+    python3 scripts/seed_translations.py              # vendor/tabby/locale
     python3 scripts/seed_translations.py ../tabby/locale
 """
 import json
@@ -39,42 +41,16 @@ def read_yml(path):
     return flat
 
 
-def unquote(s):
-    return json.loads('"' + s.replace("\t", "\\t") + '"')
+def read_catalog(path):
+    """English source text -> translation; untranslated strings are absent, and `id.*` keys never match English."""
+    return {k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items() if isinstance(v, str) and v}
 
 
-def read_po(path):
-    """msgid -> msgstr for translated, non-fuzzy, non-plural entries; entries without a msgctxt win."""
-    out, ctx_out = {}, {}
-    entry, field, fuzzy = {}, None, False
-
-    def flush():
-        msgid, msgstr = entry.get("msgid"), entry.get("msgstr")
-        if msgid and msgstr and not fuzzy and "msgid_plural" not in entry:
-            (ctx_out if "msgctxt" in entry else out)[msgid] = msgstr
-
-    for raw in path.read_text(encoding="utf-8").splitlines() + [""]:
-        line = raw.strip()
-        if not line:
-            flush()
-            entry, field, fuzzy = {}, None, False
-        elif line.startswith("#,"):
-            fuzzy = fuzzy or "fuzzy" in line
-        elif line.startswith("#"):
-            continue
-        elif line.startswith('"') and field:
-            entry[field] += unquote(line[1:-1])
-        else:
-            field, _, rest = line.partition(" ")
-            entry[field] = unquote(rest.strip()[1:-1])
-    return {**ctx_out, **out}
-
-
-def to_po(text):
+def to_icu(text):
     return re.sub(r"%\{(\w+)\}", r"{\1}", text)
 
 
-def from_po(text):
+def from_icu(text):
     return re.sub(r"\{(\w+)\}", r"%{\1}", text)
 
 
@@ -88,7 +64,7 @@ def write_yml(path, code, flat):
         node[leaf] = value
 
     lines = [
-        f"# Seeded from the desktop app's {code}.po by scripts/seed_translations.py; edit freely.",
+        f"# Seeded from the desktop app's {code}.json by scripts/seed_translations.py; edit freely.",
         "# Keys left out fall back to en.yml.",
         "_version: 1",
     ]
@@ -107,21 +83,21 @@ def write_yml(path, code, flat):
 
 
 def main():
-    po_dir = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT.parent / "tabby" / "locale")
+    catalogs = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "vendor" / "tabby" / "locale")
     english = read_yml(LOCALES / "en.yml")
     for code in CODES:
-        po = po_dir / f"{code}.po"
-        if code == "en-US" or not po.exists():
+        source = catalogs / f"{code}.json"
+        if code == "en-US" or not source.exists():
             continue
-        catalog = read_po(po)
+        catalog = read_catalog(source)
         target = LOCALES / f"{code}.yml"
         existing = read_yml(target) if target.exists() else {}
         seeded = {}
         for key, text in english.items():
-            msgstr = catalog.get(to_po(text))
-            if not msgstr or msgstr == to_po(text) or re.search(r"\{\w+,\s*(plural|select)", msgstr):
+            translation = catalog.get(to_icu(text))
+            if not translation or translation == to_icu(text) or re.search(r"\{\w+,\s*(plural|select)", translation):
                 continue
-            translated = from_po(msgstr)
+            translated = from_icu(translation)
             if set(re.findall(r"%\{(\w+)\}", translated)) != set(re.findall(r"%\{(\w+)\}", text)):
                 continue
             seeded[key] = translated

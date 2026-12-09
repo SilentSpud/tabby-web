@@ -1,4 +1,4 @@
-# Seeded from the desktop app's bg-BG.po by scripts/seed_translations.py; edit freely.
+# Seeded from the desktop app's bg-BG.json by scripts/seed_translations.py; edit freely.
 # Keys left out fall back to en.yml.
 _version: 1
 common:

@@ -172,8 +172,8 @@ to English.
   `tr!("area.key", name = value)`). `cargo test -p tabby-app` fails when a used key is missing from `en.yml`, or a
   translation has a key or placeholders English doesn't.
 * **Add a language**: add its code and native name to `LANGUAGES` in `crates/app/src/i18n.rs`.
-* **Seed from the desktop app**: `python3 scripts/seed_translations.py ../tabby/locale` copies a translation from the
-  app's `.po` catalogs wherever the English text is exactly one of their `msgid`s. Keys already in a locale file are
+* **Seed from the desktop app**: `python3 scripts/seed_translations.py` copies a translation from the app's JSON
+  catalogs (`vendor/tabby/locale/*.json`) wherever the English text is exactly one of their keys. Keys already in a locale file are
   kept, so it is safe to re-run.
 
 The server picks the locale from the `tabby-lang` cookie (set by the language menu in Settings), else the browser's
