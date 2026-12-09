@@ -2,9 +2,10 @@
 use std::collections::BTreeMap;
 
 use sea_orm::ActiveValue::Set;
+use sea_orm::sea_query::{Expr, Func};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, TransactionSession, TransactionTrait,
+    QueryOrder, QuerySelect, TransactionSession, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -251,12 +252,24 @@ pub async fn list<C: ConnectionTrait>(db: &C) -> CoreResult<Vec<RoleInfo>> {
     for r in rules_of(rule::Entity::find().order_by_asc(rule::Column::Id).all(db).await?)? {
         rules.entry(r.role_id).or_default().push(r);
     }
-    let mut out = Vec::with_capacity(roles.len());
-    for role in roles {
-        let grants = grant::Entity::find().filter(grant::Column::RoleId.eq(role.id)).count(db).await?;
-        out.push(RoleInfo { rules: rules.remove(&role.id).unwrap_or_default(), grants, role });
-    }
-    Ok(out)
+    let counts: Vec<(i64, i64)> = grant::Entity::find()
+        .select_only()
+        .column(grant::Column::RoleId)
+        .column_as(Expr::from(Func::count(Expr::col(grant::Column::UserId))), "n")
+        .group_by(grant::Column::RoleId)
+        .into_tuple()
+        .all(db)
+        .await?;
+    let mut grants: BTreeMap<i64, u64> =
+        counts.into_iter().map(|(id, n)| (id, u64::try_from(n).unwrap_or(0))).collect();
+    Ok(roles
+        .into_iter()
+        .map(|role| RoleInfo {
+            rules: rules.remove(&role.id).unwrap_or_default(),
+            grants: grants.remove(&role.id).unwrap_or(0),
+            role,
+        })
+        .collect())
 }
 
 pub async fn find<C: ConnectionTrait>(db: &C, name: &str) -> CoreResult<role::Model> {
