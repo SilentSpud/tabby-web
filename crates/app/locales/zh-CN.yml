@@ -1,0 +1,32 @@
+# Seeded from the desktop app's zh-CN.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "取消"
+  close: "关闭"
+  delete: "删除"
+  disconnect: "断开连接"
+app:
+  not_found: "未找到"
+main:
+  try_again: "再试一次"
+  settings: "设置"
+config:
+  title: "配置文件"
+  duplicate: "克隆"
+settings:
+  title: "设置"
+  sync: "配置同步"
+  copy: "复制"
+  language: "语言"
+admin:
+  users:
+    configs: "配置"
+  roles:
+    edit: "编辑"
+    name: "名称"
+    save: "保存"
+  gateways:
+    host: "主机"
+    port: "端口"
+    add: "添加"

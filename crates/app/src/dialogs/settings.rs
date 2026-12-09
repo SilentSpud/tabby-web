@@ -72,57 +72,57 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
 
     view! {
         <DialogHeader>
-            <h3>"Settings"</h3>
+            <h3>{tr!("settings.title")}</h3>
         </DialogHeader>
         <div class="dlg-body">
             <ErrorLine message=error />
             <section class="mb-3">
-                <h5>"Logins"</h5>
+                <h5>{tr!("settings.logins")}</h5>
                 <LoginList error />
                 {user.is_sponsor.then(|| view! {
-                    <div class="alert alert-success"><Fa i=Icon::Check /><div>"Thank you for supporting Tabby on GitHub!"</div></div>
+                    <div class="alert alert-success"><Fa i=Icon::Check /><div>{tr!("settings.sponsor_thanks")}</div></div>
                 })}
                 <Show when=move || ctx.github_login && !has_github()>
                     <a class="btn btn-info" href="/api/1/auth/social/login/github" rel="external">
                         <Fa i=Icon::Github />
-                        <span>"Connect a GitHub account"</span>
+                        <span>{tr!("settings.connect_github")}</span>
                     </a>
                 </Show>
             </section>
             <section class="mb-3 mt-4">
-                <h5>"Config sync"</h5>
+                <h5>{tr!("settings.sync")}</h5>
                 <div class="row">
                     <div class="field grow">
                         <input class="input mono" id="dlg-sync-token" type="text" readonly prop:value=move || sync_token.get() />
-                        <label for="dlg-sync-token">"Sync token for the Tabby app"</label>
+                        <label for="dlg-sync-token">{tr!("settings.sync_token")}</label>
                     </div>
-                    <button class="btn btn-dark" title="Copy" on:click=move |_| browser::copy_to_clipboard(sync_token.get_untracked())>
+                    <button class="btn btn-dark" title=tr!("settings.copy") on:click=move |_| browser::copy_to_clipboard(sync_token.get_untracked())>
                         <Fa i=Icon::Copy />
                     </button>
-                    <button class="btn btn-dark" title="Regenerate" on:click=move |_| confirm_regen.set(true)>
+                    <button class="btn btn-dark" title=tr!("settings.regenerate") on:click=move |_| confirm_regen.set(true)>
                         <Fa i=Icon::Rotate />
                     </button>
                 </div>
                 <Show when=move || confirm_regen.get()>
                     <div class="alert alert-warning dlg-confirm">
-                        <div class="grow">"The Tabby app will stop syncing until you paste the new token into it."</div>
-                        <button class="btn btn-warning btn-sm" on:click=regenerate>"Regenerate"</button>
-                        <button class="btn btn-secondary btn-sm" on:click=move |_| confirm_regen.set(false)>"Cancel"</button>
+                        <div class="grow">{tr!("settings.regenerate_warning")}</div>
+                        <button class="btn btn-warning btn-sm" on:click=regenerate>{tr!("settings.regenerate")}</button>
+                        <button class="btn btn-secondary btn-sm" on:click=move |_| confirm_regen.set(false)>{tr!("common.cancel")}</button>
                     </div>
                 </Show>
             </section>
             <section class="mb-3 mt-4">
-                <h5>"Connection gateway"</h5>
+                <h5>{tr!("settings.gateway")}</h5>
                 <label class="switch">
                     <input type="checkbox" bind:checked=gateway_on />
-                    <span>"Use a custom connection gateway"</span>
+                    <span>{tr!("settings.use_gateway")}</span>
                 </label>
                 <small class="text-muted d-block">
-                    "This allows you to securely route connections through your own hosted gateway. See "
+                    {crate::i18n::before(&tr!("settings.gateway_help"), "link")}
                     <a href="https://github.com/Eugeny/tabby-connection-gateway#readme" target="_blank" rel="noopener">
                         "tabby-connection-gateway"
                     </a>
-                    " for setup instructions."
+                    {crate::i18n::after(&tr!("settings.gateway_help"), "link")}
                 </small>
             </section>
             // Hidden decoys so password managers don't fill the gateway token with a login
@@ -132,22 +132,26 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
                 <Show when=move || gateway_on.get()>
                     <div class="field mb-3">
                         <input class="input" id="dlg-gw-addr" type="text" name="custom_connection_gateway" placeholder="wss://1.2.3.4" autocomplete="off" bind:value=address />
-                        <label for="dlg-gw-addr">"Gateway address"</label>
+                        <label for="dlg-gw-addr">{tr!("settings.gateway_address")}</label>
                     </div>
                     <div class="field mb-3">
                         <input class="input" id="dlg-gw-token" type="password" name="custom_connection_gateway_token" placeholder="123" autocomplete="new-password" bind:value=token />
-                        <label for="dlg-gw-token">"Gateway authentication token"</label>
+                        <label for="dlg-gw-token">{tr!("settings.gateway_token")}</label>
                     </div>
                 </Show>
             </form>
             <Show when=move || ctx.sockets.with(|s| !s.is_empty())>
                 <section class="mb-3 mt-4">
-                    <h5>"Active connections"</h5>
+                    <h5>{tr!("settings.active_connections")}</h5>
                     <ConnectionList />
                 </section>
             </Show>
             <section class="mb-3 mt-4">
-                <h5>"About"</h5>
+                <h5>{tr!("settings.language")}</h5>
+                <LanguagePicker />
+            </section>
+            <section class="mb-3 mt-4">
+                <h5>{tr!("settings.about")}</h5>
                 <div class="row-wrap">
                     <a class="btn btn-secondary" href="https://github.com/SilentSpud/tabby-web" target="_blank" rel="noopener">
                         <Fa i=Icon::Github />
@@ -161,10 +165,10 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
             </section>
         </div>
         <footer class="dlg-footer">
-            <div class="text-muted">"Account ID: " {user.id}</div>
+            <div class="text-muted">{tr!("settings.account_id", id = user.id)}</div>
             <div class="grow"></div>
-            <button class="btn btn-primary" on:click=apply>"Apply"</button>
-            <button class="btn btn-secondary" on:click=move |_| open.set(false)>"Cancel"</button>
+            <button class="btn btn-primary" on:click=apply>{tr!("settings.apply")}</button>
+            <button class="btn btn-secondary" on:click=move |_| open.set(false)>{tr!("common.cancel")}</button>
         </footer>
     }
 }
@@ -201,10 +205,28 @@ fn LoginList(error: RwSignal<Option<String>>) -> impl IntoView {
                         <strong>{link.label.clone()}</strong>
                     </span>
                     <Show when=move || !only_one()>
-                        <button class="btn btn-secondary btn-sm" on:click=move |_| disconnect(link.id)>"Disconnect"</button>
+                        <button class="btn btn-secondary btn-sm" on:click=move |_| disconnect(link.id)>{tr!("common.disconnect")}</button>
                     </Show>
                 </li>
             </For>
         </ul>
+    }
+}
+
+/// Stored in a cookie the server reads, then the page reloads: SSR and hydration must agree on the locale.
+#[component]
+fn LanguagePicker() -> impl IntoView {
+    let current = crate::i18n::current();
+    view! {
+        <select
+            class="input"
+            aria-label=tr!("settings.language")
+            on:change:target=move |ev| browser::set_language(&ev.target().value())
+        >
+            {crate::i18n::LANGUAGES
+                .iter()
+                .map(|(code, name)| view! { <option value=*code selected=*code == current>{*name}</option> })
+                .collect_view()}
+        </select>
     }
 }

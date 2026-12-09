@@ -44,7 +44,7 @@ pub fn new_temporary(configs: &[Config], version: Option<&str>) -> Config {
     let n = configs.iter().filter(|c| c.is_temporary()).count();
     Config {
         id: next_temporary_id(configs),
-        name: if n == 0 { "Temporary config".into() } else { format!("Temporary config {}", n + 1) },
+        name: if n == 0 { tr!("config.temporary") } else { tr!("config.temporary_n", n = n + 1) },
         last_used_with_version: version.map(str::to_owned),
         created_at: String::new(),
         modified_at: String::new(),
@@ -53,7 +53,7 @@ pub fn new_temporary(configs: &[Config], version: Option<&str>) -> Config {
 
 /// An anonymous duplicate gets its own id and a distinct name (F10).
 pub fn temporary_copy(source: &Config, configs: &[Config]) -> Config {
-    Config { id: next_temporary_id(configs), name: format!("{} (copy)", source.name), ..source.clone() }
+    Config { id: next_temporary_id(configs), name: tr!("config.copy_name", name = source.name), ..source.clone() }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,9 +95,9 @@ pub fn raising_offers(current: Option<u32>, offers: &[RoleOffer]) -> Vec<RoleOff
 /// `"1 connection"`, `"unlimited connections"`.
 pub fn limit_text(limit: Option<u32>) -> String {
     match limit {
-        None => "unlimited connections".into(),
-        Some(1) => "1 connection".into(),
-        Some(n) => format!("{n} connections"),
+        None => tr!("limit.unlimited"),
+        Some(1) => tr!("limit.one"),
+        Some(n) => tr!("limit.many", n = n),
     }
 }
 

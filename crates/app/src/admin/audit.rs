@@ -12,10 +12,10 @@ pub fn Audit() -> impl IntoView {
     let list = Resource::new(move || (actor.get(), action.get(), page.get()), |(a, b, p)| admin::audit(a, b, p));
     view! {
         <header class="adm-header">
-            <h3>"Audit"</h3>
+            <h3>{tr!("admin.nav.audit")}</h3>
             <div class="row">
-                <input class="input" type="search" placeholder="actor" aria-label="Actor" bind:value=actor on:input=move |_| page.set(1) />
-                <input class="input" type="search" placeholder="action" aria-label="Action" bind:value=action on:input=move |_| page.set(1) />
+                <input class="input" type="search" placeholder=tr!("admin.col.actor") aria-label=tr!("admin.audit.actor") bind:value=actor on:input=move |_| page.set(1) />
+                <input class="input" type="search" placeholder=tr!("admin.col.action") aria-label=tr!("admin.audit.action") bind:value=action on:input=move |_| page.set(1) />
             </div>
         </header>
         <Transition>
@@ -25,7 +25,10 @@ pub fn Audit() -> impl IntoView {
                         let (pages, total) = (p.pages, p.total);
                         view! {
                             <table class="adm-table">
-                                <thead><tr><th>"at"</th><th>"actor"</th><th>"via"</th><th>"action"</th><th>"target"</th><th>"detail"</th></tr></thead>
+                                <thead><tr>
+                                    <th>{tr!("admin.col.at")}</th><th>{tr!("admin.col.actor")}</th><th>{tr!("admin.col.via")}</th>
+                                    <th>{tr!("admin.col.action")}</th><th>{tr!("admin.col.target")}</th><th>{tr!("admin.col.detail")}</th>
+                                </tr></thead>
                                 <tbody>
                                     {p.items.into_iter().map(|e| view! {
                                         <tr>

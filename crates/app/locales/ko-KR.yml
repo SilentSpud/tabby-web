@@ -1,0 +1,32 @@
+# Seeded from the desktop app's ko-KR.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "취소"
+  close: "닫기"
+  delete: "삭제"
+  disconnect: "연결 끊기"
+app:
+  not_found: "검색된 결과 없음"
+main:
+  try_again: "다시 시도"
+  settings: "설정"
+config:
+  title: "설정 파일"
+  duplicate: "복제"
+settings:
+  title: "설정"
+  sync: "설정 동기화"
+  copy: "복사"
+  language: "언어"
+admin:
+  users:
+    configs: "설정"
+  roles:
+    edit: "편집"
+    name: "이름"
+    save: "저장하기"
+  gateways:
+    host: "호스트"
+    port: "포트"
+    add: "추가"

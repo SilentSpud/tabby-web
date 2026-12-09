@@ -23,29 +23,29 @@ pub fn ConfigDialog(open: RwSignal<bool>) -> impl IntoView {
     view! {
         <Dialog open class="dlg-config">
             <DialogHeader>
-                <h5>"Config file"</h5>
+                <h5>{tr!("config.title")}</h5>
             </DialogHeader>
             <div class="dlg-body">
                 <Show when=move || ctx.active.get().is_some()>
                     <div class="dlg-config-header">
                         <div class="row py-2">
                             <div class="grow">
-                                <label class="label">"Active config"</label>
+                                <label class="label">{tr!("config.active")}</label>
                                 <div class="dlg-config-title">
                                     <Fa i=Icon::File />
                                     <span>{active_name}</span>
                                 </div>
                             </div>
-                            <button class="btn btn-semi" title="Duplicate" on:click=move |_| ctx.duplicate()>
+                            <button class="btn btn-semi" title=tr!("config.duplicate") on:click=move |_| ctx.duplicate()>
                                 <Fa i=Icon::Copy />
                             </button>
-                            <button class="btn btn-semi" title="Delete" on:click=move |_| confirming.set(true)>
+                            <button class="btn btn-semi" title=tr!("common.delete") on:click=move |_| confirming.set(true)>
                                 <Fa i=Icon::Trash />
                             </button>
                         </div>
                         <Show when=move || confirming.get()>
                             <div class="alert alert-danger dlg-confirm" role="alertdialog">
-                                <div class="grow">"Delete " <strong>{active_name}</strong> "? This cannot be undone."</div>
+                                <div class="grow">{crate::i18n::before(&tr!("config.delete_confirm"), "name")} <strong>{active_name}</strong> {crate::i18n::after(&tr!("config.delete_confirm"), "name")}</div>
                                 <button
                                     class="btn btn-danger btn-sm"
                                     on:click=move |_| {
@@ -55,16 +55,16 @@ pub fn ConfigDialog(open: RwSignal<bool>) -> impl IntoView {
                                         close();
                                     }
                                 >
-                                    "Delete"
+                                    {tr!("common.delete")}
                                 </button>
                                 <button class="btn btn-secondary btn-sm" on:click=move |_| confirming.set(false)>
-                                    "Cancel"
+                                    {tr!("common.cancel")}
                                 </button>
                             </div>
                         </Show>
                         <Show when=move || ctx.version.with(Option::is_some)>
                             <div class="row py-2">
-                                <div class="grow">"App version:"</div>
+                                <div class="grow">{tr!("config.app_version")}</div>
                                 <Menu id="dlg-version-menu" label=version_label>
                                     <For each=move || ctx.versions.get() key=|v| v.version.clone() let:v>
                                         {
@@ -94,7 +94,7 @@ pub fn ConfigDialog(open: RwSignal<bool>) -> impl IntoView {
                 </Show>
                 <Show when=move || !others().is_empty()>
                     <div class="pt-3">
-                        <h5>"Other configs"</h5>
+                        <h5>{tr!("config.others")}</h5>
                         <div class="list">
                             <For each=others key=|c| (c.id, c.name.clone()) let:c>
                                 <button
@@ -120,7 +120,7 @@ pub fn ConfigDialog(open: RwSignal<bool>) -> impl IntoView {
                         }
                     >
                         <Fa i=Icon::Plus />
-                        <span>"New config"</span>
+                        <span>{tr!("config.new")}</span>
                     </button>
                 </div>
             </div>

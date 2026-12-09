@@ -1,0 +1,32 @@
+# Seeded from the desktop app's uk-UA.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Скасувати"
+  close: "Закрити"
+  delete: "Видалити"
+  disconnect: "Від'єднатися"
+app:
+  not_found: "Не знайдено"
+main:
+  try_again: "Повторити"
+  settings: "Налаштування"
+config:
+  title: "Файл конфігурації"
+  duplicate: "Дублювати"
+settings:
+  title: "Налаштування"
+  sync: "Синхронізація конфігурації"
+  copy: "Копіювати"
+  language: "Мова"
+admin:
+  users:
+    configs: "Конфігурація"
+  roles:
+    edit: "Редагувати"
+    name: "Ім’я"
+    save: "Зберегти"
+  gateways:
+    host: "Хост"
+    port: "Порт"
+    add: "Додати"

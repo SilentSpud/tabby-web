@@ -6,9 +6,14 @@ use crate::App;
 
 // Literal attributes keep these on Leptos's static-HTML path, which accepts `property`
 pub fn shell(options: LeptosOptions) -> impl IntoView {
+    // The browser takes its locale from `lang`, so hydration renders what the server did
+    #[cfg(feature = "ssr")]
+    let lang = crate::i18n::provide();
+    #[cfg(not(feature = "ssr"))]
+    let lang = crate::i18n::current();
     view! {
         <!DOCTYPE html>
-        <html lang="en">
+        <html lang=lang>
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="initial-scale=1, minimal-ui, shrink-to-fit=no" />

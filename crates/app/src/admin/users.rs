@@ -15,10 +15,10 @@ pub fn Users() -> impl IntoView {
     let list = Resource::new(move || (q.get(), page.get()), |(q, p)| admin::users(q, p));
     view! {
         <header class="adm-header">
-            <h3>"Users"</h3>
+            <h3>{tr!("admin.nav.users")}</h3>
             <div class="field adm-search">
                 <input class="input" id="adm-q" type="search" placeholder=" " bind:value=q on:input=move |_| page.set(1) />
-                <label for="adm-q">"Search name or email"</label>
+                <label for="adm-q">{tr!("admin.users.search")}</label>
             </div>
         </header>
         <Transition>
@@ -30,8 +30,9 @@ pub fn Users() -> impl IntoView {
                             <table class="adm-table">
                                 <thead>
                                     <tr>
-                                        <th>"id"</th><th>"username"</th><th>"email"</th><th>"active"</th><th>"staff"</th>
-                                        <th>"configs"</th><th>"joined"</th><th>"last login"</th>
+                                        <th>{tr!("admin.col.id")}</th><th>{tr!("admin.col.username")}</th><th>{tr!("admin.col.email")}</th>
+                                        <th>{tr!("admin.col.active")}</th><th>{tr!("admin.col.staff")}</th><th>{tr!("admin.col.configs")}</th>
+                                        <th>{tr!("admin.col.joined")}</th><th>{tr!("admin.col.last_login")}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -41,7 +42,7 @@ pub fn Users() -> impl IntoView {
                                             <td><a href=format!("/admin/users/{}", u.id)>{u.username}</a></td>
                                             <td>{u.email}</td>
                                             <td>{yes_no(u.is_active)}</td>
-                                            <td>{if u.is_superuser { "super" } else { yes_no(u.is_staff) }}</td>
+                                            <td>{if u.is_superuser { tr!("admin.users.super") } else { yes_no(u.is_staff) }}</td>
                                             <td class="mono">{u.config_count}</td>
                                             <td class="mono">{short_time(&u.date_joined)}</td>
                                             <td class="mono">{u.last_login.as_deref().map(short_time).unwrap_or_default()}</td>
@@ -102,20 +103,25 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
         move |patch: AdminUserPatch| run(Box::pin(async move { admin::update_user(id, patch).await.map(|_| ()) }));
     let toggles = [
         (
-            "Active",
+            tr!("admin.users.flag_active"),
             d.user.is_active,
             false,
             AdminUserPatch { is_active: Some(!d.user.is_active), ..Default::default() },
         ),
-        ("Staff", d.user.is_staff, true, AdminUserPatch { is_staff: Some(!d.user.is_staff), ..Default::default() }),
         (
-            "Superuser",
+            tr!("admin.users.flag_staff"),
+            d.user.is_staff,
+            true,
+            AdminUserPatch { is_staff: Some(!d.user.is_staff), ..Default::default() },
+        ),
+        (
+            tr!("admin.users.flag_superuser"),
             d.user.is_superuser,
             true,
             AdminUserPatch { is_superuser: Some(!d.user.is_superuser), ..Default::default() },
         ),
         (
-            "Force pro (legacy)",
+            tr!("admin.users.flag_force_pro"),
             d.user.force_pro,
             false,
             AdminUserPatch { force_pro: Some(!d.user.force_pro), ..Default::default() },
@@ -124,7 +130,7 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
 
     view! {
         <header class="adm-header">
-            <a class="btn btn-link" href="/admin/users" title="All users"><Fa i=Icon::Back /></a>
+            <a class="btn btn-link" href="/admin/users" title=tr!("admin.users.all")><Fa i=Icon::Back /></a>
             <h3>{d.user.username.clone()}</h3>
             <span class="text-muted mono">"#" {id} " · " {d.user.email.clone()}</span>
         </header>
@@ -134,11 +140,11 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
         </Show>
         <div class="adm-grid">
             <section class="adm-card">
-                <h5>"Flags"</h5>
+                <h5>{tr!("admin.users.flags")}</h5>
                 {toggles.into_iter().map(|(label, on, needs_super, patch)| {
                     let disabled = needs_super && !me.is_superuser;
                     view! {
-                        <label class="switch" title=disabled.then_some("Needs a superuser")>
+                        <label class="switch" title=disabled.then(|| tr!("admin.users.needs_superuser"))>
                             <input type="checkbox" prop:checked=on disabled=disabled on:change=move |_| flag(patch.clone()) />
                             <span>{label}</span>
                         </label>
@@ -146,7 +152,7 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
                 }).collect_view()}
             </section>
             <section class="adm-card">
-                <h5>"Connection limit"</h5>
+                <h5>{tr!("admin.users.connection_limit")}</h5>
                 <p class="mono">{logic::limit_text(d.connection_limit)}</p>
                 <table class="adm-table">
                     <tbody>
@@ -157,32 +163,32 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
                 </table>
             </section>
             <section class="adm-card">
-                <h5>"Sync token"</h5>
-                <p class="text-muted">"Regenerating stops the user's Tabby app from syncing until they paste the new one."</p>
+                <h5>{tr!("admin.users.sync_token")}</h5>
+                <p class="text-muted">{tr!("admin.users.regenerate_help")}</p>
                 <button class="btn btn-warning btn-sm" on:click=move |_| spawn_local(async move {
                     match admin::regenerate_token(id).await {
                         Ok(t) => new_token.set(Some(t)),
                         Err(e) => error.set(Some(api::error_text(&e))),
                     }
                 })>
-                    <Fa i=Icon::Rotate /><span>"Regenerate token"</span>
+                    <Fa i=Icon::Rotate /><span>{tr!("admin.users.regenerate")}</span>
                 </button>
                 <Show when=move || new_token.with(Option::is_some)>
                     <p class="mono adm-token">{move || new_token.get().unwrap_or_default()}</p>
                 </Show>
-                <h5 class="mt-4">"Custom gateway"</h5>
+                <h5 class="mt-4">{tr!("admin.users.custom_gateway")}</h5>
                 <p class="mono">{d.custom_connection_gateway.clone().unwrap_or_else(|| "–".into())}
-                    {d.has_gateway_token.then_some(" (with token)")}</p>
+                    {d.has_gateway_token.then(|| tr!("admin.users.with_token"))}</p>
                 <Show when={let has = d.custom_connection_gateway.is_some(); move || has}>
                     <button class="btn btn-semi btn-sm" on:click=move |_| flag(AdminUserPatch { custom_connection_gateway: Some(None), ..Default::default() })>
-                        "Clear gateway"
+                        {tr!("admin.users.clear_gateway")}
                     </button>
                 </Show>
             </section>
             <section class="adm-card">
-                <h5>"Logins"</h5>
+                <h5>{tr!("settings.logins")}</h5>
                 <table class="adm-table">
-                    <thead><tr><th>"provider"</th><th>"uid"</th><th>"groups read"</th><th></th></tr></thead>
+                    <thead><tr><th>{tr!("admin.col.provider")}</th><th>{tr!("admin.col.uid")}</th><th>{tr!("admin.col.groups_read")}</th><th></th></tr></thead>
                     <tbody>
                         {d.social.iter().map(|s| {
                             let sid = s.id;
@@ -191,7 +197,7 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
                                     <td>{s.provider.clone()}</td>
                                     <td class="mono">{s.uid.clone()}</td>
                                     <td class="mono">{s.groups_refreshed_at.as_deref().map(short_time).unwrap_or_else(|| "–".into())}</td>
-                                    <td><button class="btn btn-link btn-sm" title="Disconnect" on:click=move |_| run(Box::pin(admin::delete_social(id, sid)))><Fa i=Icon::Close /></button></td>
+                                    <td><button class="btn btn-link btn-sm" title=tr!("common.disconnect") on:click=move |_| run(Box::pin(admin::delete_social(id, sid)))><Fa i=Icon::Close /></button></td>
                                 </tr>
                             }
                         }).collect_view()}
@@ -199,9 +205,9 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
                 </table>
             </section>
             <section class="adm-card adm-wide">
-                <h5>"Configs"</h5>
+                <h5>{tr!("admin.users.configs")}</h5>
                 <table class="adm-table">
-                    <thead><tr><th>"id"</th><th>"name"</th><th>"size"</th><th>"version"</th><th>"modified"</th><th></th></tr></thead>
+                    <thead><tr><th>{tr!("admin.col.id")}</th><th>{tr!("admin.col.name")}</th><th>{tr!("admin.col.size")}</th><th>{tr!("admin.col.version")}</th><th>{tr!("admin.col.modified")}</th><th></th></tr></thead>
                     <tbody>
                         {d.configs.iter().map(|c| {
                             let cid = c.id;
@@ -212,7 +218,7 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
                                     <td class="mono">{format!("{} B", c.size)}</td>
                                     <td class="mono">{c.last_used_with_version.clone().unwrap_or_default()}</td>
                                     <td class="mono">{short_time(&c.modified_at)}</td>
-                                    <td><button class="btn btn-link btn-sm" title="Delete config" on:click=move |_| run(Box::pin(admin::delete_config(cid)))><Fa i=Icon::Trash /></button></td>
+                                    <td><button class="btn btn-link btn-sm" title=tr!("admin.users.delete_config") on:click=move |_| run(Box::pin(admin::delete_config(cid)))><Fa i=Icon::Trash /></button></td>
                                 </tr>
                             }
                         }).collect_view()}
@@ -220,18 +226,18 @@ fn Detail(d: AdminUserDetail, refresh: RwSignal<u32>) -> impl IntoView {
                 </table>
             </section>
             <section class="adm-card adm-danger">
-                <h5>"Delete user"</h5>
-                <p class="text-muted">"Deletes the account, its configs and its logins."</p>
+                <h5>{tr!("admin.users.delete")}</h5>
+                <p class="text-muted">{tr!("admin.users.delete_help")}</p>
                 <button class="btn btn-danger btn-sm" on:click=move |_| delete_open.set(true)>
-                    <Fa i=Icon::Trash /><span>"Delete user"</span>
+                    <Fa i=Icon::Trash /><span>{tr!("admin.users.delete")}</span>
                 </button>
             </section>
         </div>
         <TypedConfirm
             open=delete_open
             word=Signal::stored(username.clone())
-            message=Signal::stored(format!("Delete {username} and everything they own? This cannot be undone."))
-            action="Delete user"
+            message=Signal::stored(tr!("admin.users.delete_confirm", name = username))
+            action=tr!("admin.users.delete")
             on_confirm=move || {
                 let username = d.user.username.clone();
                 spawn_local(async move {

@@ -201,3 +201,43 @@ async fn b15_settings_disconnects_any_login_but_the_last() {
         server_fn(&e.app, "/_sf/disconnect_social", &format!("id={google}"), &Who::Token(ALICE), "same-origin").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn pages_render_in_the_negotiated_locale() {
+    let e = env().await;
+    let alice = make_staff(&e.db, "alice", true).await;
+    let key = session_for(&e.db, alice.id).await;
+    let get = |path: &'static str, lang: Option<&'static str>, cookie: Option<&'static str>| {
+        let mut req = Request::builder().uri(path).header(header::HOST, "tabby").header(header::ACCEPT, "text/html");
+        if let Some(l) = lang {
+            req = req.header(header::ACCEPT_LANGUAGE, l);
+        }
+        let cookies = [Some(format!("sessionid={key}")), cookie.map(str::to_owned)];
+        req.header(header::COOKIE, cookies.into_iter().flatten().collect::<Vec<_>>().join("; "))
+    };
+    let app = &e.app;
+    let html = move |req| async move { send(app, req, &Who::Anonymous, Body::empty()).await };
+
+    let (status, h, body) = html(get("/", None, None)).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#"<html lang="en-US""#), "default locale");
+    assert!(body.contains(r#"title="Settings""#));
+    assert!(h.get_all(header::VARY).iter().any(|v| v.to_str().unwrap().contains("Accept-Language")));
+
+    // The main view renders inside Suspense: the locale must reach it there too
+    let (_, _, body) = html(get("/", Some("de-AT,de;q=0.9,en;q=0.5"), None)).await;
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains(r#"<html lang="de-DE""#));
+    assert!(body.contains(r#"title="Einstellungen""#), "seeded German");
+    assert!(body.contains(r#"title="Manage configs""#), "untranslated keys fall back to English");
+
+    // The picker's cookie wins over the browser's languages
+    let (_, _, body) = html(get("/", Some("de"), Some("tabby-lang=fr-FR"))).await;
+    assert!(String::from_utf8_lossy(&body).contains(r#"<html lang="fr-FR""#));
+
+    // Lazy admin routes as well
+    let (status, _, body) = html(get("/admin/roles", Some("de"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("Speichern"));
+}

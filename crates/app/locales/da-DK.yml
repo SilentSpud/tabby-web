@@ -1,0 +1,31 @@
+# Seeded from the desktop app's da-DK.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Annullér"
+  close: "Luk"
+  delete: "Slet"
+  disconnect: "Afbryd"
+app:
+  not_found: "Ikke fundet"
+main:
+  try_again: "Prøv igen"
+  settings: "Indstillinger"
+config:
+  title: "Konfigurationsfil"
+  duplicate: "Duplikér"
+settings:
+  title: "Indstillinger"
+  sync: "Konfigurationssynkronisering"
+  copy: "Kopiér"
+  language: "Sprog"
+admin:
+  users:
+    configs: "Konfigurationer"
+  roles:
+    edit: "Redigér"
+    name: "Navn"
+    save: "Gem"
+  gateways:
+    host: "Vært"
+    add: "Tilføj"

@@ -25,7 +25,8 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 | `crates/migration/` | sea-orm migrations, `mNNNN_*.rs`, registered in `lib.rs`; raw per-dialect SQL in `src/sql/` |
 | `crates/server/` | The `tabby` binary: axum router, REST API (`src/api/`, one module per resource), sessions, CSRF, auth, static pages, and the clap CLI (`src/cli/`) |
 | `crates/server/tests/` | Integration tests against wiremock providers and gateways; `fixtures/` holds the Phase 0 contract and bug fixtures, `contract/` the Docker harness that captured them |
-| `crates/app/` | Leptos UI (`tabby-app`): SSR with the `ssr` feature, the browser bundle with `hydrate`; server functions under `/_sf/` |
+| `crates/app/` | Leptos UI (`tabby-app`): SSR with the `ssr` feature, the browser bundle with `hydrate`; server functions under `/_sf/`; UI text in `locales/` (README: Translations) |
+| `scripts/seed_translations.py` | Seeds `crates/app/locales/` from the desktop app's `.po` catalogs |
 | `bridge/` | TypeScript bridge between the page and the Tabby app in the terminal iframe, built with Bun into `public/bridge/` (git-ignored) |
 | `style/tabby.css` | The UI's stylesheet, bundled by cargo-leptos |
 | `public/` | Static assets copied into the site root: fonts, icons, `terminal.html`, `demo.html` |
