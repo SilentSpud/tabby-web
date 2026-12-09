@@ -9,8 +9,10 @@ use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use leptos::prelude::*;
 use leptos_axum::{LeptosRoutes, generate_route_list};
+use tower::Layer;
+use tower_http::services::fs::ServeFileSystemResponseBody;
 use tower_http::services::{ServeDir, ServeFile};
-use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::set_header::{SetResponseHeader, SetResponseHeaderLayer};
 
 use crate::api::backend::Backend;
 use crate::{App, shell};
@@ -28,15 +30,12 @@ pub struct UiOptions {
     pub not_found: fn() -> Response,
 }
 
-/// `/`, `/app`, `/login`, `/admin/*` (SSR), `POST /_sf/*` (behind the origin check), and the site's `/pkg`, `/bridge`, `/fonts`,
-/// `/logo.svg`, `/favicon.png`. The caller must put a [`Viewer`] in each request's extensions, from the
-/// session only, before these routes run.
+/// `/`, `/app`, `/login`, `/admin/*` (SSR) and `POST /_sf/*` (behind the origin check). The caller must put a
+/// [`Viewer`] in each request's extensions, from the session only, before these routes run.
 ///
 /// Not generic over the caller's state on purpose: Leptos' SSR code is then compiled here once, instead of into
 /// the server crate, whose debug rlib otherwise passes the 4 GiB archive limit. Mount it as a fallback service.
 pub fn router(opts: UiOptions) -> Router {
-    let site = PathBuf::from(opts.leptos.site_root.as_ref());
-    let pkg = site.join(opts.leptos.site_pkg_dir.as_ref());
     let trusted = Arc::new(opts.trusted_origins);
     let backend = opts.backend;
     let leptos = opts.leptos;
@@ -49,29 +48,57 @@ pub fn router(opts: UiOptions) -> Router {
             move || provide_context(backend.clone()),
             move || shell(leptos.clone()),
         )
-        .nest_service("/pkg", ServeDir::new(pkg))
-        .nest_service("/bridge", ServeDir::new(site.join("bridge")))
-        // The Tabby app (webapp/); /terminal serves its index.html. Same framing rules as /terminal. Not /app,
-        // which redirects old Angular links to /
-        .nest_service(
-            "/tabby-app",
-            tower::ServiceBuilder::new()
-                .layer(SetResponseHeaderLayer::overriding(
-                    header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static("frame-ancestors 'self';"),
-                ))
-                .layer(SetResponseHeaderLayer::overriding(
-                    header::X_FRAME_OPTIONS,
-                    HeaderValue::from_static("SAMEORIGIN"),
-                ))
-                .service(ServeDir::new(site.join("tabby-app"))),
-        )
-        .nest_service("/fonts", ServeDir::new(site.join("fonts")))
-        .route_service("/logo.svg", ServeFile::new(site.join("logo.svg")))
-        .route_service("/favicon.png", ServeFile::new(site.join("favicon.png")))
         .fallback(move || async move { (opts.not_found)() })
         .layer(from_fn_with_state(trusted, guard_server_fns))
         .with_state(state)
+}
+
+/// Hashed Vite output: a changed file gets a new name.
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// Stable names whose content changes with a deploy: revalidated (`Last-Modified`) before every reuse.
+const REVALIDATE: &str = "no-cache";
+/// Stable names whose content doesn't change in practice.
+const DAY: &str = "public, max-age=86400";
+
+type Files = Response<ServeFileSystemResponseBody>;
+
+/// Only on files actually served, so a 404 for an asset a deploy hasn't finished copying isn't cached.
+fn cached<S>(
+    policy: &'static str,
+    files: S,
+) -> SetResponseHeader<S, impl FnMut(&Files) -> Option<HeaderValue> + Clone> {
+    let value = HeaderValue::from_static(policy);
+    let make = move |res: &Files| {
+        (res.status().is_success() || res.status() == StatusCode::NOT_MODIFIED).then(|| value.clone())
+    };
+    SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, make).layer(files)
+}
+
+/// `.br`/`.gz` siblings, written by `cargo leptos build --precompress`, go to clients that accept them.
+fn dir(path: PathBuf) -> ServeDir {
+    ServeDir::new(path).precompressed_br().precompressed_gzip()
+}
+
+/// The Tabby app (webapp/) may only be framed by this instance, as /terminal, which serves its index.html.
+fn frameable<S>(files: S) -> SetResponseHeader<SetResponseHeader<S, HeaderValue>, HeaderValue> {
+    let csp = HeaderValue::from_static("frame-ancestors 'self';");
+    let files = SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp).layer(files);
+    SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")).layer(files)
+}
+
+/// The built site's static files: `/pkg`, `/bridge`, `/tabby-app` (not `/app`, which redirects old Angular links
+/// to `/`), `/fonts`, `/logo.svg` and `/favicon.png`. None of them reads the session, so the caller mounts these
+/// outside its session and auth layers.
+pub fn assets<S: Clone + Send + Sync + 'static>(leptos: &LeptosOptions) -> Router<S> {
+    let site = PathBuf::from(leptos.site_root.as_ref());
+    Router::new()
+        .nest_service("/pkg", cached(REVALIDATE, dir(site.join(leptos.site_pkg_dir.as_ref()))))
+        .nest_service("/bridge", cached(REVALIDATE, dir(site.join("bridge"))))
+        .nest_service("/tabby-app/assets", frameable(cached(IMMUTABLE, dir(site.join("tabby-app/assets")))))
+        .nest_service("/tabby-app", frameable(cached(REVALIDATE, dir(site.join("tabby-app")))))
+        .nest_service("/fonts", cached(DAY, ServeDir::new(site.join("fonts"))))
+        .route_service("/logo.svg", cached(DAY, ServeFile::new(site.join("logo.svg"))))
+        .route_service("/favicon.png", cached(DAY, ServeFile::new(site.join("favicon.png"))))
 }
 
 async fn guard_server_fns(State(trusted): State<Arc<Vec<String>>>, req: Request, next: Next) -> Response {

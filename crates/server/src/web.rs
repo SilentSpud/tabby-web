@@ -71,7 +71,10 @@ fn embeddable(page: Option<&String>) -> Response {
 }
 
 async fn terminal(State(state): State<AppState>) -> Response {
-    embeddable(state.web.terminal.as_ref())
+    let mut res = embeddable(state.web.terminal.as_ref());
+    // Names the app's hashed bundles, so a cached copy would keep loading the previous deploy's
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
 }
 
 async fn go(Path(key): Path<String>) -> Response {

@@ -7,7 +7,7 @@ use tower_http::trace::TraceLayer;
 use crate::AppState;
 use crate::{api, auth, security, session, ui, web};
 
-/// Layers run outside in: headers, CORS, session, auth, then the handler.
+/// Layers run outside in: headers, CORS, session, auth, then the handler; static files skip session and auth.
 pub fn build(state: AppState) -> Router {
     Router::new()
         .merge(web::routes())
@@ -16,6 +16,8 @@ pub fn build(state: AppState) -> Router {
         .fallback_service(ui::routes(&state))
         .layer(from_fn_with_state(state.clone(), auth::layer))
         .layer(from_fn_with_state(state.clone(), session::layer))
+        // Static files: no session or user lookup for each of the Tabby app's dozens of requests
+        .merge(tabby_app::server::assets(&state.leptos))
         .layer(from_fn_with_state(state.clone(), security::cors))
         .layer(from_fn(security::headers))
         .layer(TraceLayer::new_for_http().make_span_with(
