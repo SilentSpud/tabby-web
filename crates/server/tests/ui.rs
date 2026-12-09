@@ -241,3 +241,34 @@ async fn pages_render_in_the_negotiated_locale() {
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&body).contains("Speichern"));
 }
+
+#[tokio::test]
+async fn server_fn_bodies_are_capped() {
+    let e = env().await;
+    let alice = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "alice").unwrap();
+    let key = session_for(&e.db, alice.id).await;
+    // A valid call but for its size: unknown fields are ignored
+    let big = format!("version=1.0&pad={}", "a".repeat(tabby_app::server::BODY_LIMIT));
+    let req = |len: bool| {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/_sf/create_config")
+            .header(header::HOST, "tabby")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if len { req.header(header::CONTENT_LENGTH, big.len()) } else { req }
+    };
+    let (status, _, _) = send(&e.app, req(true), &Who::Session(&key), Body::from(big.clone())).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    // Without a length the body is cut off while it streams in
+    let chunks =
+        big.as_bytes().chunks(4096).map(|c| Ok::<_, std::io::Error>(Bytes::copy_from_slice(c))).collect::<Vec<_>>();
+    let (status, _, _) =
+        send(&e.app, req(false), &Who::Session(&key), Body::from_stream(futures::stream::iter(chunks))).await;
+    assert!(!status.is_success(), "{status}");
+    assert!(tabby_core::configs::list(&e.db, alice.id).await.unwrap().len() == 2, "no config was created");
+
+    let (status, body) =
+        server_fn(&e.app, "/_sf/create_config", "version=1.0", &Who::Session(&key), "same-origin").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

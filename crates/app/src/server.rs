@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use leptos::prelude::*;
 use leptos_axum::{LeptosRoutes, generate_route_list};
+use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 
@@ -16,6 +17,9 @@ use crate::api::backend::Backend;
 use crate::{App, shell};
 
 pub use crate::api::backend::Viewer;
+
+/// server_fn buffers the whole body without a cap, and anyone can reach `/_sf/`; the UI's calls are tiny.
+pub const BODY_LIMIT: usize = 256 * 1024;
 
 /// Everything [`router`] needs from the server.
 pub struct UiOptions {
@@ -71,6 +75,7 @@ pub fn router(opts: UiOptions) -> Router {
         .route_service("/favicon.png", ServeFile::new(site.join("favicon.png")))
         .fallback(move || async move { (opts.not_found)() })
         .layer(from_fn_with_state(trusted, guard_server_fns))
+        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .with_state(state)
 }
 

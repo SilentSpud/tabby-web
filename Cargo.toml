@@ -42,7 +42,7 @@ tempfile = "3.23.0"
 thiserror = "2.0.17"
 tokio = { version = "1.54.1", features = ["full"] }
 tower = { version = "0.5.2", features = ["util"] }
-tower-http = { version = "0.7.1", features = ["fs", "cors", "trace", "set-header", "compression-br", "compression-gzip"] }
+tower-http = { version = "0.7.1", features = ["fs", "cors", "trace", "set-header", "limit", "compression-br", "compression-gzip"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 url = "2.5.7"
