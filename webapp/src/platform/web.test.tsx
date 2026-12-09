@@ -168,6 +168,23 @@ describe('web platform plugin', () => {
         injector.destroy()
     })
 
+    it('opens only web, mail and ftp links', async () => {
+        const { injector } = await bootWeb()
+        const platform = injector.get(PlatformService)
+        const open = vi.spyOn(window, 'open').mockReturnValue(null)
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        for (const url of ['javascript:1/%0Aalert%281%29', 'JavaScript:alert(1)', ' javascript:alert(1)', 'data:text/html,x', 'vbscript:x', 'file:///etc/passwd']) {
+            await platform.openExternal(url)
+        }
+        expect(open).not.toHaveBeenCalled()
+        await platform.openExternal('https://example.org/a?b=1')
+        await platform.openExternal('mailto:a@example.org')
+        await platform.openExternal('ftp://example.org/f')
+        expect(open.mock.calls.map(c => c[0])).toEqual(['https://example.org/a?b=1', 'mailto:a@example.org', 'ftp://example.org/f'])
+        vi.restoreAllMocks()
+        injector.destroy()
+    })
+
     it('shows message boxes as modals and returns the pressed button', async () => {
         const { injector } = await bootWeb()
         const { container, dispose } = mount(() => <ModalHost />, [], injector)

@@ -76,7 +76,18 @@ export class WebPlatformService extends PlatformService {
     }
 
     async openExternal (url: string): Promise<void> {
-        window.open(url, '_blank', 'noopener')
+        // Links can come from terminal output; a javascript: URL would run in this origin, beside the session
+        let parsed: URL
+        try {
+            parsed = new URL(url, location.href)
+        } catch {
+            return
+        }
+        if (!['http:', 'https:', 'mailto:', 'ftp:'].includes(parsed.protocol)) {
+            console.warn('Not opening a link with this scheme:', parsed.protocol)
+            return
+        }
+        window.open(parsed.href, '_blank', 'noopener')
     }
 
     getAppVersion (): string {
