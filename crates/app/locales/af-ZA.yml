@@ -1,0 +1,34 @@
+# Seeded from the desktop app's af-ZA.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Kanselleer"
+  close: "Maak toe"
+  delete: "Skrap"
+  disconnect: "Ontkoppel"
+app:
+  not_found: "Nie gevind nie"
+main:
+  try_again: "Probeer weer"
+  settings: "Stellings"
+config:
+  title: "Opstelling lêer"
+  duplicate: "Dupliseer"
+settings:
+  title: "Stellings"
+  sync: "Opstelling sinchronisering"
+  copy: "Kopieer"
+  language: "Taal"
+admin:
+  users:
+    configs: "Opstellings"
+  roles:
+    edit: "Wysig"
+    name: "Naam"
+    save: "Stoor"
+  gateways:
+    host: "Gasheer"
+    port: "Poort"
+    add: "Voeg by"
+  versions:
+    version: "Weergawe"

@@ -1,0 +1,34 @@
+# Seeded from the desktop app's sr-SP.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Откажи"
+  close: "Затвори"
+  delete: "Обриши"
+  disconnect: "Прекини везу"
+app:
+  not_found: "Није пронађено"
+main:
+  try_again: "Покушајте поново"
+  settings: "Подешавања"
+config:
+  title: "Конфигурациона датотека"
+  duplicate: "Умножи"
+settings:
+  title: "Подешавања"
+  sync: "Синхронизовање конфигурације"
+  copy: "Копирај"
+  language: "Језик"
+admin:
+  users:
+    configs: "Конфигурације"
+  roles:
+    edit: "Уреди"
+    name: "Име"
+    save: "Сачувај"
+  gateways:
+    host: "Домаћин"
+    port: "Порт"
+    add: "Додај"
+  versions:
+    version: "Верзија"

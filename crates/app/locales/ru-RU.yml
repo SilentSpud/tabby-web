@@ -1,0 +1,34 @@
+# Seeded from the desktop app's ru-RU.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Отмена"
+  close: "Закрыть"
+  delete: "Удалить"
+  disconnect: "Отсоединиться"
+app:
+  not_found: "Не найдено"
+main:
+  try_again: "Повторить"
+  settings: "Настройки"
+config:
+  title: "Файл настроек"
+  duplicate: "Дублировать"
+settings:
+  title: "Настройки"
+  sync: "Синхронизация конфигурации"
+  copy: "Копировать"
+  language: "Язык"
+admin:
+  users:
+    configs: "Конфигурации"
+  roles:
+    edit: "Изменить"
+    name: "Имя"
+    save: "Сохранить"
+  gateways:
+    host: "Хост"
+    port: "Порт"
+    add: "Добавить"
+  versions:
+    version: "Версия"

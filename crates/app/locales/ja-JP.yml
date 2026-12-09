@@ -1,0 +1,34 @@
+# Seeded from the desktop app's ja-JP.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "キャンセル"
+  close: "閉じる"
+  delete: "削除"
+  disconnect: "切断"
+app:
+  not_found: "見つかりませんでした"
+main:
+  try_again: "再試行"
+  settings: "設定"
+config:
+  title: "設定ファイル"
+  duplicate: "複製"
+settings:
+  title: "設定"
+  sync: "設定の同期"
+  copy: "コピー"
+  language: "言語"
+admin:
+  users:
+    configs: "設定"
+  roles:
+    edit: "編集"
+    name: "名前"
+    save: "保存"
+  gateways:
+    host: "ホスト"
+    port: "ポート"
+    add: "追加"
+  versions:
+    version: "バージョン"

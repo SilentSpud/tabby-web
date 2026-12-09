@@ -1,0 +1,31 @@
+# Seeded from the desktop app's fr-FR.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Annuler"
+  close: "Fermer"
+  delete: "Supprimer"
+  disconnect: "Déconnecter"
+app:
+  not_found: "Non trouvé"
+main:
+  try_again: "Réessayer"
+  settings: "Paramètres"
+config:
+  title: "Fichier de configuration"
+  duplicate: "Dupliquer"
+settings:
+  title: "Paramètres"
+  sync: "Synchronisation de la configuration"
+  copy: "Copier"
+  language: "Langue"
+admin:
+  users:
+    configs: "Configurations"
+  roles:
+    edit: "Éditer"
+    name: "Nom"
+    save: "Enregistrer"
+  gateways:
+    host: "Hôte"
+    add: "Ajouter"

@@ -1,0 +1,31 @@
+# Seeded from the desktop app's sv-SE.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Avbryt"
+  close: "Stäng"
+  delete: "Radera"
+  disconnect: "Koppla ifrån"
+app:
+  not_found: "Hittades inte"
+main:
+  try_again: "Försök igen"
+  settings: "Inställningar"
+config:
+  title: "Konfigurationsfil"
+  duplicate: "Duplicera"
+settings:
+  title: "Inställningar"
+  sync: "Konfigurationssynkronisering"
+  copy: "Kopiera"
+  language: "Språk"
+admin:
+  users:
+    configs: "Konfigurationer"
+  roles:
+    edit: "Redigera"
+    name: "Namn"
+    save: "Spara"
+  gateways:
+    host: "Värd"
+    add: "Lägg till"

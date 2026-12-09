@@ -1,0 +1,32 @@
+# Seeded from the desktop app's id-ID.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Batal"
+  close: "Tutup"
+  delete: "Hapus"
+  disconnect: "Putuskan"
+app:
+  not_found: "Tidak ditemukan"
+main:
+  try_again: "Coba Kembali"
+  settings: "Pengaturan"
+config:
+  title: "Berkas konfigurasi"
+  duplicate: "Duplikasi"
+settings:
+  title: "Pengaturan"
+  sync: "Sinkronisasi konfigurasi"
+  copy: "Salin"
+  language: "Bahasa"
+admin:
+  users:
+    configs: "Konfigurasi"
+  roles:
+    edit: "Sunting"
+    name: "Nama"
+    save: "Simpan"
+  gateways:
+    add: "Tambah"
+  versions:
+    version: "Versi"

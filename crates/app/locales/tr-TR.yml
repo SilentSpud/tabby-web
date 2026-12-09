@@ -1,0 +1,33 @@
+# Seeded from the desktop app's tr-TR.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "İptal"
+  close: "Kapat"
+  delete: "Sil"
+  disconnect: "Bağlantıyı Kes"
+app:
+  not_found: "Bulunamadı"
+main:
+  try_again: "Tekrar deneyin"
+  settings: "Ayarlar"
+config:
+  title: "Yapılandırma dosyası"
+  duplicate: "Kopyasını oluştur"
+settings:
+  title: "Ayarlar"
+  sync: "Yapılandırma senkronize"
+  copy: "Kopyala"
+  language: "Dil"
+admin:
+  users:
+    configs: "Yapılandırmalar"
+  roles:
+    edit: "Düzenle"
+    name: "İsim"
+    save: "Kaydet"
+  gateways:
+    host: "Sunucu"
+    add: "Ekle"
+  versions:
+    version: "Sürüm"

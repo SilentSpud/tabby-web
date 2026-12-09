@@ -1,0 +1,34 @@
+# Seeded from the desktop app's bg-BG.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Откажи"
+  close: "Затвори"
+  delete: "Изтрий"
+  disconnect: "Прекъсни"
+app:
+  not_found: "Не е намерен"
+main:
+  try_again: "Опитай отново"
+  settings: "Настройки"
+config:
+  title: "Конфигурационен файл"
+  duplicate: "Дублирай"
+settings:
+  title: "Настройки"
+  sync: "Синхронизация на конфигурация"
+  copy: "Копирай"
+  language: "Език"
+admin:
+  users:
+    configs: "Конфигурации"
+  roles:
+    edit: "Редактирай"
+    name: "Име"
+    save: "Запиши"
+  gateways:
+    host: "Хост"
+    port: "Порт"
+    add: "Добави"
+  versions:
+    version: "Версия"

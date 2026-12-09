@@ -1,0 +1,34 @@
+# Seeded from the desktop app's hr-HR.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Odustani"
+  close: "Zatvori"
+  delete: "Izbriši"
+  disconnect: "Odspoji"
+app:
+  not_found: "Nije nađeno"
+main:
+  try_again: "Pokušaj ponovo"
+  settings: "Postavke"
+config:
+  title: "Datoteka konfiguracije"
+  duplicate: "Dupliciraj"
+settings:
+  title: "Postavke"
+  sync: "Sinkronizacija konfiguracije"
+  copy: "Kopiraj"
+  language: "Jezik"
+admin:
+  users:
+    configs: "Konfiguracije"
+  roles:
+    edit: "Uredi"
+    name: "Ime"
+    save: "Spremi"
+  gateways:
+    host: "Host računalo"
+    port: "Priključak"
+    add: "Dodaj"
+  versions:
+    version: "Verzija"

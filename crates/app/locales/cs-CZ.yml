@@ -1,0 +1,32 @@
+# Seeded from the desktop app's cs-CZ.po by scripts/seed_translations.py; edit freely.
+# Keys left out fall back to en.yml.
+_version: 1
+common:
+  cancel: "Zrušit"
+  close: "Zavřít"
+  delete: "Smazat"
+  disconnect: "Odpojit"
+app:
+  not_found: "Nenalezeno"
+main:
+  try_again: "Zkuste to znovu"
+  settings: "Nastavení"
+config:
+  title: "Konfigurační soubor"
+  duplicate: "Duplikovat"
+settings:
+  title: "Nastavení"
+  sync: "Synchronizace konfigurace"
+  copy: "Kopírovat"
+  language: "Jazyk"
+admin:
+  users:
+    configs: "Konfigurace"
+  roles:
+    edit: "Upravit"
+    name: "Jméno"
+    save: "Uložit"
+  gateways:
+    add: "Přidat"
+  versions:
+    version: "Verze"
