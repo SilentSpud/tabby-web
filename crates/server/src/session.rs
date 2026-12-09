@@ -133,6 +133,7 @@ pub async fn delete_expired<C: ConnectionTrait>(db: &C) -> Result<u64, sea_orm::
 
 pub async fn layer(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let sent = cookies::get(req.headers(), COOKIE).filter(|k| !k.is_empty());
+    let policy = cookies::for_request(state.settings.session_cookie(), req.headers());
     let session = Session::default();
     if let Some(key) = &sent
         && let Some(data) = load(&state.db, key).await
@@ -152,7 +153,6 @@ pub async fn layer(State(state): State<AppState>, mut req: Request, next: Next) 
     if disabled {
         return res;
     }
-    let policy = state.settings.session_cookie();
     let expire = |res: &mut Response| {
         // Django's delete_cookie leaves HttpOnly off
         res.headers_mut().append(header::SET_COOKIE, cookies::set(COOKIE, "", 0, false, &policy));

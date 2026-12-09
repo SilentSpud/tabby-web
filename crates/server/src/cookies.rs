@@ -14,6 +14,21 @@ pub fn get(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.trim_matches('"').to_owned())
 }
 
+/// Whether the proxy says the browser came over HTTPS (`X-Forwarded-Proto`, first value).
+pub fn forwarded_https(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+}
+
+/// `policy` plus `Secure` for an HTTPS request: a single-host deployment has no `FRONTEND_URL` to take it from.
+pub fn for_request(mut policy: CookiePolicy, headers: &HeaderMap) -> CookiePolicy {
+    policy.secure |= forwarded_https(headers);
+    policy
+}
+
 pub fn set(name: &str, value: &str, max_age: i64, http_only: bool, policy: &CookiePolicy) -> HeaderValue {
     let expires = if max_age > 0 {
         (Utc::now() + Duration::seconds(max_age)).format("%a, %d %b %Y %H:%M:%S GMT").to_string()
@@ -50,6 +65,20 @@ mod tests {
         assert_eq!(get(&h, "sessionid").as_deref(), Some("abc"));
         assert_eq!(get(&h, "XSRF-TOKEN").as_deref(), Some("x"));
         assert_eq!(get(&h, "b"), None);
+    }
+
+    #[test]
+    fn secure_behind_https_proxy() {
+        let p = CookiePolicy { domain: None, secure: false, same_site: Some("Lax") };
+        let mut h = HeaderMap::new();
+        assert!(!for_request(p.clone(), &h).secure);
+        h.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+        assert!(!for_request(p.clone(), &h).secure);
+        h.insert("x-forwarded-proto", HeaderValue::from_static("HTTPS, http"));
+        assert!(for_request(p.clone(), &h).secure);
+        // A split deployment's https FRONTEND_URL keeps it whatever the request says
+        let p = CookiePolicy { secure: true, ..p };
+        assert!(for_request(p, &HeaderMap::new()).secure);
     }
 
     #[test]

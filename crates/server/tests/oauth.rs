@@ -182,7 +182,14 @@ fn cookies_of(res: &Response<Body>) -> Vec<(String, String, bool)> {
 
 impl Env {
     async fn get(&self, path: &str, jar: &mut Jar) -> Response<Body> {
+        self.get_with(path, &[], jar).await
+    }
+
+    async fn get_with(&self, path: &str, headers: &[(&str, &str)], jar: &mut Jar) -> Response<Body> {
         let mut req = Request::get(path).header(header::HOST, self.host);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
         if !jar.is_empty() {
             let cookies: Vec<String> = jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
             req = req.header(header::COOKIE, cookies.join("; "));
@@ -596,6 +603,34 @@ async fn state_checks() {
     let res =
         e.get(&format!("/api/1/auth/social/complete/github/?error=access_denied&state={}", q["state"]), &mut jar).await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn cookies_are_secure_behind_an_https_proxy() {
+    let e = env().await;
+    let set_cookies = |res: &Response<Body>| -> Vec<String> {
+        res.headers().get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_owned()).collect()
+    };
+    for (proto, secure) in [("http", false), ("https", true)] {
+        let mut jar = Jar::new();
+        let h = [("x-forwarded-proto", proto)];
+        let res = e.get_with("/api/1/auth/social/login/github/", &h, &mut jar).await;
+        let state = Url::parse(res.headers()[header::LOCATION].to_str().unwrap())
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1
+            .into_owned();
+        let res =
+            e.get_with(&format!("/api/1/auth/social/complete/github/?code=dave&state={state}"), &h, &mut jar).await;
+        assert_eq!(res.status(), StatusCode::FOUND);
+        let cookies = set_cookies(&res);
+        for name in ["sessionid=", "XSRF-TOKEN="] {
+            let c = cookies.iter().find(|c| c.starts_with(name)).unwrap_or_else(|| panic!("{name} {cookies:?}"));
+            assert_eq!(c.ends_with("; Secure"), secure, "{proto}: {c}");
+        }
+    }
 }
 
 #[tokio::test]

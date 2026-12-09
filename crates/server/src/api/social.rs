@@ -156,7 +156,7 @@ async fn complete(
     let mut res = web::found(&target);
     if current.is_none() {
         session.login(user.id);
-        csrf::rotate(&state.settings, &mut res);
+        csrf::rotate(&state.settings, &headers, &mut res);
     }
     never_cache(res)
 }

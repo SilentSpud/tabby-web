@@ -126,7 +126,8 @@ The log shows the migrations, the roles seeded on first start, any ignored varia
 ## Reverse Proxy Configuration
 
 The server builds OAuth callback URLs from `X-Forwarded-Proto` and `X-Forwarded-Host` (falling back to `Host`), so
-the proxy must send them. Secure cookies follow `FRONTEND_URL`'s scheme in split deployments.
+the proxy must send them. Cookies get the `Secure` flag when `X-Forwarded-Proto` is `https`, or when a split
+deployment's `FRONTEND_URL` is `https`.
 
 ### Nginx
 
