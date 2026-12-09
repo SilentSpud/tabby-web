@@ -6,7 +6,6 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use tabby_core::config::Settings;
 use tabby_core::versions::{self, AppVersion};
 
 use crate::AppState;
@@ -28,7 +27,7 @@ pub struct WebAssets {
 }
 
 impl WebAssets {
-    pub fn load(_settings: &Settings, root: &FsPath) -> Self {
+    pub fn load(root: &FsPath) -> Self {
         let app_dir = root.join("tabby-app");
         let terminal = std::fs::read_to_string(app_dir.join("index.html"));
         if terminal.is_err() {

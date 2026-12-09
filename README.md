@@ -71,7 +71,7 @@ Read from the environment, or from `.env` in the working directory.
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
 | `LEPTOS_SITE_ROOT` and other `LEPTOS_*` | set in the image | Where the UI's compiled assets are |
 
-`GA_ID`, `GA_DOMAIN`, `DOCKERIZE_ARGS`, `ALLOW_TABBY_SH_EMBED`, `APP_DIST_STORAGE` and `NPM_REGISTRY` are no longer used; the server logs a warning if they're set.
+`GA_ID`, `GA_DOMAIN`, `DOCKERIZE_ARGS`, `ALLOW_TABBY_SH_EMBED`, `APP_DIST_STORAGE`, `NPM_REGISTRY` and `FRONTEND_BUILD_DIR` are no longer used; the server logs a warning if they're set.
 
 ### Authentication providers
 

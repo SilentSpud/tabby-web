@@ -125,7 +125,6 @@ async fn app(env: &Env, use_ca: bool, insecure: bool, gateways: &[(&str, u16)]) 
     let mut vars = vec![
         ("DATABASE_URL", "sqlite://".to_owned()),
         ("SECRET_KEY", "k".to_owned()),
-        ("FRONTEND_BUILD_DIR", env._dir.path().display().to_string()),
         ("CONNECTION_GATEWAY_AUTH_CERTIFICATE", env.cert_file.display().to_string()),
         ("CONNECTION_GATEWAY_AUTH_KEY", env.key_file.display().to_string()),
     ];

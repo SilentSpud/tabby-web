@@ -93,7 +93,6 @@ FROM base
 WORKDIR /app
 COPY --from=site /src/target/site /app/site
 ENV PORT=80 \
-    FRONTEND_BUILD_DIR=/app/site \
     LEPTOS_OUTPUT_NAME=tabby-web \
     LEPTOS_SITE_ROOT=/app/site \
     LEPTOS_SITE_PKG_DIR=pkg \
