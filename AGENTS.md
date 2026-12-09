@@ -21,7 +21,7 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 
 | Path | What it is |
 | --- | --- |
-| `crates/core/` | Domain logic with no web dependencies: `config.rs` (environment), `entities/`, services (`users`, `configs`, `versions`, `storage`, `gateways`, `sponsors`, `roles`, `admin/`, `audit`), `oauth/` (providers, pipeline, duplicate-account rules) |
+| `crates/core/` | Domain logic with no web dependencies: `config.rs` (environment), `entities/`, services (`users`, `configs`, `versions`, `gateways`, `sponsors`, `roles`, `admin/`, `audit`), `oauth/` (providers, pipeline, duplicate-account rules) |
 | `crates/migration/` | sea-orm migrations, `mNNNN_*.rs`, registered in `lib.rs`; raw per-dialect SQL in `src/sql/` |
 | `crates/server/` | The `tabby` binary: axum router, REST API (`src/api/`, one module per resource), sessions, CSRF, auth, static pages, and the clap CLI (`src/cli/`) |
 | `crates/server/tests/` | Integration tests against wiremock providers and gateways; `fixtures/` holds the Phase 0 contract and bug fixtures, `contract/` the Docker harness that captured them |
@@ -29,7 +29,7 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 | `scripts/seed_translations.py` | Seeds `crates/app/locales/` from the desktop app's JSON catalogs (`vendor/tabby/locale/`) |
 | `bridge/` | TypeScript bridge between the page and the Tabby app in the terminal iframe, built with Bun into `public/bridge/` (git-ignored) |
 | `style/tabby.css` | The UI's stylesheet, bundled by cargo-leptos |
-| `public/` | Static assets copied into the site root: fonts, icons, `terminal.html`, `demo.html` |
+| `public/` | Static assets copied into the site root: fonts and icons; the bridge and the Tabby app build into it |
 | `docs/` | `DEPLOYMENT.md` (deployment and upgrade guide), `RELEASE_NOTES.md`, `MIGRATION_PLAN.md` |
 | `webapp/` | The Tabby app in the terminal iframe: the fork's Solid UI from `vendor/tabby` (git submodule) on the web platform in `webapp/src/platform/`, built with Tabby's Vite config into `public/tabby-app/` (git-ignored) |
 | `Dockerfile` | Bun bridge + webapp → cargo-leptos site → cross-compiled `tabby` → Debian slim runtime |
