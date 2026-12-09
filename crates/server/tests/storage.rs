@@ -86,7 +86,7 @@ async fn versions_list() {
     let (status, headers, body) = call(&env.app, "GET", "/api/1/versions", None, None).await;
     assert_eq!(status, 200);
     assert_eq!(headers[header::CACHE_CONTROL], "max-age=60");
-    // The bundled app (webapp/) when target/site/app was built, else nothing; never more than one
+    // The bundled app (webapp/) when target/site/tabby-app was built, else nothing; never more than one
     let list = json(&body);
     let list = list.as_array().unwrap();
     assert!(list.len() <= 1, "{list:?}");

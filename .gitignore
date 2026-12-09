@@ -7,4 +7,4 @@ target
 public/bridge/*
 !public/bridge/.gitkeep
 # webapp/ builds the Tabby app here
-public/app/
+public/tabby-app/

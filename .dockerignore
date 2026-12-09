@@ -13,7 +13,7 @@ frontend
 public/bridge/*
 !public/bridge/.gitkeep
 target
-public/app
+public/tabby-app
 webapp/node_modules
 webapp/tabby
 vendor/tabby/node_modules

@@ -15,7 +15,7 @@ function check (ok: boolean, what: string): void {
 async function newPage (browser: Browser, errors: string[]): Promise<Page> {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
-  page.on('pageerror', e => { errors.push(e.message) })
+  page.on('pageerror', e => { errors.push(e.message); if (process.env.E2E_STACKS) console.log('PAGEERROR', e.stack) })
   // Failed requests explain most hangs, e.g. a missing /pkg or /bridge asset
   page.on('requestfailed', r => { errors.push(`request failed: ${r.url()} (${r.failure()?.errorText ?? ''})`) })
   page.on('response', r => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`) })
@@ -90,7 +90,9 @@ async function main (): Promise<void> {
     const latest = await frame.evaluate(async () => await (window as any).__connector__.loadConfig())
     const saved = await api(dave, `/api/1/configs/${me.active_config}`)
     check(saved.content === latest, `saveConfig() reaches the server after flush()${saved.content === latest ? '' : ` (server ${String(saved.content).length} B, page ${String(latest).length} B, marker ${saved.content === marker})`}`)
-    check(await frame.locator('app-root').count() > 0, 'Tabby itself boots in the iframe')
+    // main.tsx removes the preload logo once the app mounts, or appends .boot-error if boot fails
+    const booted = await until(async () => await frame.locator('app-root .preload-logo').count() === 0, 30_000)
+    check(booted && await frame.locator('.boot-error').count() === 0, 'Tabby itself boots in the iframe')
 
     // Config switch: a new config becomes active, then the first one again
     const first = me.active_config

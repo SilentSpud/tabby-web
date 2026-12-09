@@ -128,7 +128,7 @@ Put `DATABASE_URL=sqlite:///tabby.sqlite3` and `DEBUG=1` (or a `SECRET_KEY`) in 
 
 ```shell
 git submodule update --init         # vendor/tabby: the Tabby app's sources
-bun run --cwd webapp build          # the app, into public/app/ (or `dev` to rebuild on change)
+bun run --cwd webapp build          # the app, into public/tabby-app/ (or `dev` to rebuild on change)
 bun install --cwd bridge
 bun run --cwd bridge build          # or `watch`, in its own terminal
 cargo leptos watch                  # server, WASM and CSS with live reload
@@ -139,7 +139,7 @@ cargo leptos watch                  # server, WASM and CSS with live reload
 The terminal at `/terminal` is the [Tabby desktop app's](https://github.com/SilentSpud/tabby) Solid UI with a web
 platform (`webapp/src/platform/`) in place of Tauri: config comes from the server through the page's bridge, and
 connections go through the connection gateway. `webapp/` builds it from the `vendor/tabby` submodule with Tabby's own
-Vite config into `public/app/` (served at `/app/`), and writes `public/app/version.json`, the version
+Vite config into `public/tabby-app/` (served at `/tabby-app/`), and writes `public/tabby-app/version.json`, the version
 `/api/1/versions` reports. The submodule's commit is the app version this server ships; to update it:
 
 ```shell

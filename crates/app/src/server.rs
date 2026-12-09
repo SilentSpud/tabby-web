@@ -6,10 +6,11 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use http::{HeaderMap, StatusCode, header};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use leptos::prelude::*;
 use leptos_axum::{LeptosRoutes, generate_route_list};
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::api::backend::Backend;
 use crate::{App, shell};
@@ -50,6 +51,21 @@ pub fn router(opts: UiOptions) -> Router {
         )
         .nest_service("/pkg", ServeDir::new(pkg))
         .nest_service("/bridge", ServeDir::new(site.join("bridge")))
+        // The Tabby app (webapp/); /terminal serves its index.html. Same framing rules as /terminal. Not /app,
+        // which redirects old Angular links to /
+        .nest_service(
+            "/tabby-app",
+            tower::ServiceBuilder::new()
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("frame-ancestors 'self';"),
+                ))
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::X_FRAME_OPTIONS,
+                    HeaderValue::from_static("SAMEORIGIN"),
+                ))
+                .service(ServeDir::new(site.join("tabby-app"))),
+        )
         .nest_service("/fonts", ServeDir::new(site.join("fonts")))
         .route_service("/logo.svg", ServeFile::new(site.join("logo.svg")))
         .route_service("/favicon.png", ServeFile::new(site.join("favicon.png")))

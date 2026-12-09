@@ -38,8 +38,8 @@ export default defineConfig(async (env: ConfigEnv) => {
     const tabbySrc = path.dirname(base.root!)
     return mergeConfig(base, {
         root: here,
-        // The server serves the build at /app/ (crates/server/src/web.rs)
-        base: '/app/',
+        // The server serves the build at /tabby-app/ (crates/server/src/web.rs)
+        base: '/tabby-app/',
         plugins: [appManifest(tabbySrc)],
         resolve: {
             alias: [
@@ -52,7 +52,7 @@ export default defineConfig(async (env: ConfigEnv) => {
             },
         },
         build: {
-            outDir: path.join(here, '../public/app'),
+            outDir: path.join(here, '../public/tabby-app'),
             emptyOutDir: true,
             // Ship sourcemaps only to the debug build
             sourcemap: env.mode === 'development',

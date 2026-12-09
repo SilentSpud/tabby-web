@@ -474,6 +474,6 @@ A certificate or hostname error in the log means the gateway's certificate doesn
 
 ### The terminal stays blank
 
-- The image was built without the app (the page says so): `docker compose exec tabby ls /app/site/app`; rebuild
+- The image was built without the app (the page says so): `docker compose exec tabby ls /app/site/tabby-app`; rebuild
   after `git submodule update --init`.
 - Mixed content (HTTP/HTTPS) or a proxy that drops the WebSocket upgrade: check the browser console.

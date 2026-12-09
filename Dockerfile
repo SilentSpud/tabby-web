@@ -17,7 +17,7 @@ WORKDIR /src
 COPY vendor/tabby/ vendor/tabby/
 RUN cd vendor/tabby && bun install --frozen-lockfile
 COPY webapp/ webapp/
-RUN cd webapp && bun run build && test -f ../public/app/version.json
+RUN cd webapp && bun run build && test -f ../public/tabby-app/version.json
 
 # ----
 
@@ -52,7 +52,7 @@ RUN cargo chef cook --profile wasm-release --target wasm32-unknown-unknown --tar
         -p tabby-app --no-default-features --features hydrate --recipe-path recipe.json
 COPY . .
 COPY --from=bridge /src/public/bridge public/bridge
-COPY --from=webapp /src/public/app public/app
+COPY --from=webapp /src/public/tabby-app public/tabby-app
 # --split: the admin routes are lazy and ship as their own WASM chunks
 RUN cargo leptos build --release --split --frontend-only --cargo-locked \
     && test -d target/site/pkg

@@ -31,7 +31,7 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 | `style/tabby.css` | The UI's stylesheet, bundled by cargo-leptos |
 | `public/` | Static assets copied into the site root: fonts, icons, `terminal.html`, `demo.html` |
 | `docs/` | `DEPLOYMENT.md` (deployment and upgrade guide), `RELEASE_NOTES.md`, `MIGRATION_PLAN.md` |
-| `webapp/` | The Tabby app in the terminal iframe: the fork's Solid UI from `vendor/tabby` (git submodule) on the web platform in `webapp/src/platform/`, built with Tabby's Vite config into `public/app/` (git-ignored) |
+| `webapp/` | The Tabby app in the terminal iframe: the fork's Solid UI from `vendor/tabby` (git submodule) on the web platform in `webapp/src/platform/`, built with Tabby's Vite config into `public/tabby-app/` (git-ignored) |
 | `Dockerfile` | Bun bridge + webapp → cargo-leptos site → cross-compiled `tabby` → Debian slim runtime |
 
 ## Commands
@@ -42,7 +42,7 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 | `cargo leptos watch` | Server, WASM and CSS with live reload on 127.0.0.1:3000 |
 | `cargo leptos build --release` | Release site in `target/site/` plus the server binary |
 | `cargo run -p tabby-server --bin tabby -- serve` | Run the server alone (migrates first) |
-| `git submodule update --init`, then `bun run --cwd webapp build` (or `dev`) | Build the Tabby app into `public/app/`; `bun run --cwd webapp typecheck`, `test` |
+| `git submodule update --init`, then `bun run --cwd webapp build` (or `dev`) | Build the Tabby app into `public/tabby-app/`; `bun run --cwd webapp typecheck`, `test` |
 | `cargo run -p tabby-server --bin tabby -- --help` | `migrate`, `user`, `gateway`, `role`, `audit` |
 | `cargo fmt --all` | Format (`rustfmt.toml`: 120 columns) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint; also `-p tabby-app --no-default-features --features ssr`, and `--features hydrate --lib --target wasm32-unknown-unknown` |
@@ -77,7 +77,7 @@ Settings come from the environment, read once in `Settings::from_env` (`crates/c
 nothing else calls `std::env::var`. A new variable goes there, then in the README's environment table, the commented
 examples in `docker-compose.yml`, and `docs/DEPLOYMENT.md` where it concerns deployment - in the same commit.
 Booleans go through `parse_bool`. A variable that stops doing anything goes into `ignored` so startup warns about
-it. Never commit a real secret, `.env`, or a build in `public/app/`.
+it. Never commit a real secret, `.env`, or a build in `public/tabby-app/`.
 
 ### Adding an auth provider
 

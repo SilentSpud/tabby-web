@@ -1,6 +1,6 @@
 // The real server for end-to-end runs: `cargo leptos build --split` (`--release` with E2E_RELEASE=1), then
 // `crates/server/tests/e2e_serve.rs` on a fresh SQLite file with GitHub mocked. Needs `bun run build` first for
-// /bridge, and `bun run --cwd webapp build` for the Tabby app at /app/.
+// /bridge, and `bun run --cwd webapp build` for the Tabby app at /tabby-app/.
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -10,8 +10,8 @@ import type { Page } from 'playwright'
 
 export const ROOT = resolve(import.meta.dir, '../..')
 // What webapp/ wrote next to the app it built
-export const VERSION: string = existsSync(join(ROOT, 'public/app/version.json'))
-  ? JSON.parse(readFileSync(join(ROOT, 'public/app/version.json'), 'utf8')).version
+export const VERSION: string = existsSync(join(ROOT, 'public/tabby-app/version.json'))
+  ? JSON.parse(readFileSync(join(ROOT, 'public/tabby-app/version.json'), 'utf8')).version
   : ''
 // Same value as ALICE_TOKEN in e2e_serve.rs
 export const ALICE_TOKEN = 'e2e0'.repeat(32)

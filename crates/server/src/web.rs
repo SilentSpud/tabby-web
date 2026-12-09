@@ -20,16 +20,16 @@ const HARDLINKS: &[(&str, &str)] =
 /// Only this instance may frame the terminal page.
 const FRAME_POLICY: &str = "frame-ancestors 'self';";
 
-/// The Tabby app, built by `webapp/` into `public/app/` and copied into the Leptos site root from there.
+/// The Tabby app, built by `webapp/` into `public/tabby-app/` and copied into the Leptos site root from there.
 pub struct WebAssets {
-    /// `app/index.html`, served as `/terminal`; its scripts and styles load from `/app/`.
+    /// `tabby-app/index.html`, served as `/terminal`; its scripts and styles load from `/tabby-app/`.
     pub terminal: Option<String>,
     pub app: Option<AppVersion>,
 }
 
 impl WebAssets {
     pub fn load(_settings: &Settings, root: &FsPath) -> Self {
-        let app_dir = root.join("app");
+        let app_dir = root.join("tabby-app");
         let terminal = std::fs::read_to_string(app_dir.join("index.html"));
         if terminal.is_err() {
             tracing::warn!("{} is missing", app_dir.join("index.html").display());
