@@ -149,13 +149,13 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
             <section class="mb-3 mt-4">
                 <h5>"About"</h5>
                 <div class="row-wrap">
-                    <a class="btn btn-secondary" href="https://github.com/eugeny/tabby-web" target="_blank" rel="noopener">
+                    <a class="btn btn-secondary" href="https://github.com/SilentSpud/tabby-web" target="_blank" rel="noopener">
                         <Fa i=Icon::Github />
-                        <span>"eugeny/tabby-web"</span>
+                        <span>"SilentSpud/tabby-web"</span>
                     </a>
-                    <a class="btn btn-secondary" href="https://github.com/eugeny/tabby" target="_blank" rel="noopener">
+                    <a class="btn btn-secondary" href="https://github.com/SilentSpud/tabby" target="_blank" rel="noopener">
                         <Fa i=Icon::Github />
-                        <span>"eugeny/tabby"</span>
+                        <span>"SilentSpud/tabby"</span>
                     </a>
                 </div>
             </section>

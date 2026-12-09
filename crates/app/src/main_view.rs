@@ -7,7 +7,7 @@ use crate::dialogs::{config::ConfigDialog, settings::SettingsDialog, upgrade::Up
 use crate::state::AppCtx;
 use crate::ui::{ErrorLine, Fa, Icon};
 
-const VERSIONS_HELP: &str = "https://github.com/Eugeny/tabby-web#adding-tabby-app-versions";
+const VERSIONS_HELP: &str = "https://github.com/SilentSpud/tabby-web#adding-tabby-app-versions";
 
 #[component]
 pub fn MainView() -> impl IntoView {

@@ -2,7 +2,7 @@
 
 Project-specific guidance for AI coding agents.
 
-Tabby Web serves the [Tabby terminal](https://github.com/Eugeny/tabby) as a web app and runs the config sync
+Tabby Web serves the [Tabby terminal](https://github.com/SilentSpud/tabby) as a web app and runs the config sync
 service the desktop app talks to. This checkout is a fork with three remotes:
 
 | Remote | Where | Role |

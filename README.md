@@ -2,7 +2,7 @@
 
 ![](docs/screenshot.png)
 
-This is the [Tabby terminal](https://github.com/Eugeny/tabby), served as a web app. It also provides the config
+This is the [Tabby terminal](https://github.com/SilentSpud/tabby), served as a web app. It also provides the config
 sync service the Tabby desktop app talks to.
 
 This fork replaces upstream's Django backend and Angular frontend with a single Rust server: an
