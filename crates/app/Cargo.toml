@@ -13,7 +13,6 @@ leptos.workspace = true
 leptos_meta.workspace = true
 leptos_router.workspace = true
 rust-i18n.workspace = true
-semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
