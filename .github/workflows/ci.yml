@@ -45,10 +45,10 @@ jobs:
       matrix:
         include:
           - name: mariadb
-            url: mysql://root:tabby@127.0.0.1:3306/tabby
+            url: mysql://root:tabby@127.0.0.1:3306/roles_ci
             mariadb: mariadb:10.7.1
           - name: postgres
-            url: postgres://tabby:tabby@127.0.0.1:5432/tabby
+            url: postgres://tabby:tabby@127.0.0.1:5432/roles_ci
             postgres: postgres:16
     # An empty image skips that service
     name: rust-test (${{ matrix.name }})
@@ -56,7 +56,7 @@ jobs:
       mariadb:
         image: ${{ matrix.mariadb || '' }}
         env:
-          MARIADB_DATABASE: tabby
+          MARIADB_DATABASE: roles_ci
           MARIADB_ROOT_PASSWORD: tabby
         ports: ["3306:3306"]
         options: >-
@@ -64,7 +64,7 @@ jobs:
       postgres:
         image: ${{ matrix.postgres || '' }}
         env:
-          POSTGRES_DB: tabby
+          POSTGRES_DB: roles_ci
           POSTGRES_USER: tabby
           POSTGRES_PASSWORD: tabby
         ports: ["5432:5432"]
