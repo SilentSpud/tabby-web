@@ -20,6 +20,10 @@ services:
         # - CORS_EXTRA_URL=https://other-client.example.com
         # - SESSION_COOKIE_DOMAIN=.example.com
         #
+        # Seconds; 0 turns one off. Header also bounds idle keep-alive connections:
+        # - HTTP_HEADER_TIMEOUT=30
+        # - HTTP_BODY_TIMEOUT=30
+        #
         # OAuth Providers - uncomment and configure:
         # - SOCIAL_AUTH_GITHUB_KEY=your_github_client_id
         # - SOCIAL_AUTH_GITHUB_SECRET=your_github_client_secret

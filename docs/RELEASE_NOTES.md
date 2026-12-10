@@ -45,6 +45,10 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 - It stops on `SIGINT` and shuts down gracefully.
 - amd64 and arm64, as before.
 
+### Timeouts
+
+- Header and body read timeouts against slow clients (`HTTP_HEADER_TIMEOUT`, `HTTP_BODY_TIMEOUT`).
+
 ### Accounts and login
 
 - Each provider's account is keyed by its immutable subject id. Google accounts move from the email address to

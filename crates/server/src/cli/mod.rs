@@ -67,13 +67,13 @@ async fn serve(settings: Settings, migrate: bool) -> anyhow::Result<()> {
         }
     });
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], settings.port));
+    let timeouts = settings.http.clone();
     let app = router::build(AppState::new(settings, conn));
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("binding {addr}"))?;
     tracing::info!("listening on http://{addr}");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    crate::serve::run(listener, app, timeouts, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await;
     Ok(())
 }

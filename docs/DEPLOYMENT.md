@@ -8,6 +8,7 @@ This guide covers deploying Tabby Web in production, and upgrading an instance t
 - [Prerequisites](#prerequisites)
 - [Docker Compose Deployment](#docker-compose-deployment)
 - [Reverse Proxy Configuration](#reverse-proxy-configuration)
+- [Timeouts](#timeouts)
 - [OAuth Provider Setup](#oauth-provider-setup)
 - [Administrators](#administrators)
 - [Roles and Connection Limits](#roles-and-connection-limits)
@@ -194,6 +195,20 @@ itself is always served by the `tabby` binary now. A login's `next` may only poi
 `BACKEND_URL`; anything else falls back to the default.
 
 `https://tabby.sh` can't frame the instance or call its API; `ALLOW_TABBY_SH_EMBED` is ignored with a warning.
+
+## Timeouts
+
+Against clients that hold connections open by sending slowly (slowloris):
+
+| Variable | Default | |
+| --- | --- | --- |
+| `HTTP_HEADER_TIMEOUT` | 30 | Seconds a client has to send a request's headers. The clock also runs while a kept-alive connection waits for its next request, so it is the idle keep-alive timeout as well |
+| `HTTP_BODY_TIMEOUT` | 30 | Longest pause, in seconds, between two pieces of a request body |
+
+`0` turns one off. Neither limits how long a response takes or streams, and no long-lived connection goes
+through this server: the terminal's WebSockets go from the browser straight to the gateway. A reverse proxy that
+keeps idle upstream connections should drop them before the server does (nginx `keepalive_timeout` in the
+`upstream` block below 30 s), or it may now and then reuse one the server just closed.
 
 ## OAuth Provider Setup
 

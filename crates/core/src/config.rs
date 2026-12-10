@@ -1,6 +1,7 @@
 //! Settings from the environment: the same variables `settings.py` reads, with the fixes from plan §3.2.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use url::Url;
 
@@ -39,8 +40,19 @@ pub struct Settings {
     pub gateway_tls: GatewayTls,
     pub github_eligible_sponsorships: Vec<String>,
     pub github_sponsors_min_payment: Option<u32>,
+    pub http: HttpTimeouts,
     /// Set variables that no longer do anything, for one startup warning each.
     pub ignored: Vec<&'static str>,
+}
+
+/// Slowloris protection for the HTTP server; `None` turns a timeout off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpTimeouts {
+    /// For a request's head; hyper starts it while it waits for the next request, so it also closes idle
+    /// keep-alive connections.
+    pub header: Option<Duration>,
+    /// Longest pause between two chunks of a request body.
+    pub body: Option<Duration>,
 }
 
 /// How cookies are scoped, derived from `FRONTEND_URL` the way `settings.py` does it.
@@ -61,6 +73,15 @@ fn get(env: Env, key: &str) -> Option<String> {
 /// `1/true/yes/on`, case-insensitive. Django's `bool(os.getenv(...))` made `DEBUG=False` true (B2).
 pub fn parse_bool(value: Option<&str>) -> bool {
     matches!(value.map(str::to_ascii_lowercase).as_deref(), Some("1" | "true" | "yes" | "on"))
+}
+
+/// Whole seconds; 0 means off.
+fn parse_secs(env: Env, name: &'static str, default: u64) -> Result<Option<Duration>, ConfigError> {
+    let secs = match get(env, name) {
+        Some(v) => v.parse::<u64>().map_err(|_| ConfigError::Invalid { name, reason: v })?,
+        None => default,
+    };
+    Ok((secs > 0).then(|| Duration::from_secs(secs)))
 }
 
 fn parse_url(env: Env, name: &'static str) -> Result<Option<Url>, ConfigError> {
@@ -168,6 +189,10 @@ impl Settings {
                 .map(|v| v.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect())
                 .unwrap_or_default(),
             github_sponsors_min_payment: min_payment,
+            http: HttpTimeouts {
+                header: parse_secs(env, "HTTP_HEADER_TIMEOUT", 30)?,
+                body: parse_secs(env, "HTTP_BODY_TIMEOUT", 30)?,
+            },
             ignored,
         })
     }
@@ -366,5 +391,23 @@ mod tests {
         .unwrap();
         assert_eq!(s.github_eligible_sponsorships, vec!["eugeny", "other"]);
         assert_eq!(s.github_sponsors_min_payment, None);
+    }
+
+    #[test]
+    fn http_timeouts() {
+        let s = settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k")]).unwrap();
+        assert_eq!(s.http.header, Some(Duration::from_secs(30)));
+        assert_eq!(s.http.body, Some(Duration::from_secs(30)));
+        let s = settings(&[
+            ("DATABASE_URL", "sqlite://"),
+            ("SECRET_KEY", "k"),
+            ("HTTP_HEADER_TIMEOUT", "5"),
+            ("HTTP_BODY_TIMEOUT", "0"),
+        ])
+        .unwrap();
+        assert_eq!(s.http, HttpTimeouts { header: Some(Duration::from_secs(5)), body: None });
+        assert!(
+            settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k"), ("HTTP_HEADER_TIMEOUT", "5s")]).is_err()
+        );
     }
 }

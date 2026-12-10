@@ -4898,6 +4898,8 @@ dependencies = [
  "dotenvy",
  "futures",
  "http",
+ "hyper",
+ "hyper-util",
  "jsonwebtoken",
  "leptos",
  "rcgen",
