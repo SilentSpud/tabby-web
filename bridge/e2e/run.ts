@@ -341,6 +341,8 @@ async function main (mode: Mode): Promise<void> {
     // Log out everywhere from a second browser ends the first one's session too
     const alice2 = await newPage(browser, errors, violations)
     await login(alice2, base, 'alice-gh')
+    // The settings button works once the page has hydrated, which the terminal waits for
+    await terminal(alice2)
     await openDialog(alice2, 'Settings')
     await alice2.getByRole('button', { name: 'Log out everywhere' }).first().click()
     await alice2.locator('dialog[open] .dlg-confirm button', { hasText: 'Log out everywhere' }).click()
