@@ -74,7 +74,11 @@ async fn server_fn(app: &Router, path: &str, form: &str, who: &Who<'_>, site: &s
         .uri(path)
         .header(header::HOST, "tabby")
         .header("sec-fetch-site", site)
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        // The functions taking JSON (`input = Json`) get it; the rest are URL-encoded
+        .header(
+            header::CONTENT_TYPE,
+            if form.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" },
+        );
     let (s, _, b) = send(app, req, who, Body::from(form.to_owned())).await;
     (s, String::from_utf8_lossy(&b).into_owned())
 }
@@ -154,18 +158,34 @@ async fn admin_toggle_writes_an_audit_row() {
     let alice = make_staff(&e.db, "alice", true).await;
     let bob = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "bob").unwrap();
     let key = session_for(&e.db, alice.id).await;
-    let form = format!("id={}&patch[is_active]=false", bob.id);
+    let mut with_gateway: user::ActiveModel = bob.clone().into();
+    with_gateway.custom_connection_gateway = Set(Some("wss://gw.example.test".into()));
+    with_gateway.custom_connection_gateway_token = Set(Some("gw-token".into()));
+    with_gateway.update(&e.db).await.unwrap();
+    let form = json!({ "id": bob.id, "patch": { "is_active": false } }).to_string();
     let (status, body) = server_fn(&e.app, "/_sf/admin/update_user", &form, &Who::Session(&key), "same-origin").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let bob = user::Entity::find_by_id(bob.id).one(&e.db).await.unwrap().unwrap();
     assert!(!bob.is_active);
+    assert!(bob.custom_connection_gateway.is_some(), "a field the patch leaves out is kept");
+    // `null` clears, which URL encoding couldn't say
+    let form = json!({ "id": bob.id, "patch": { "custom_connection_gateway": null, "custom_connection_gateway_token": null } });
+    let (status, body) =
+        server_fn(&e.app, "/_sf/admin/update_user", &form.to_string(), &Who::Session(&key), "same-origin").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bob = user::Entity::find_by_id(bob.id).one(&e.db).await.unwrap().unwrap();
+    assert_eq!(
+        (bob.custom_connection_gateway, bob.custom_connection_gateway_token, bob.is_active),
+        (None, None, false)
+    );
 
     let (status, body) =
         server_fn(&e.app, "/_sf/admin/audit", "actor=alice&action=user.&page=1", &Who::Session(&key), "same-origin")
             .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let page: Value = serde_json::from_str(&body).unwrap();
-    let row = &page["items"][0];
+    // Newest first: the gateway clearing, then the toggle
+    let row = &page["items"][1];
     assert_eq!(
         (row["action"].as_str(), row["target_id"].as_str()),
         (Some("user.update"), Some(bob.id.to_string().as_str()))

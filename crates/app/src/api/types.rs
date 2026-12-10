@@ -162,8 +162,26 @@ pub struct AdminUserPatch {
     pub is_superuser: Option<bool>,
     pub force_pro: Option<bool>,
     /// `Some(None)` clears the gateway and its token.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
     pub custom_connection_gateway: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
     pub custom_connection_gateway_token: Option<Option<String>>,
+}
+
+/// `None` is a missing field and `Some(None)` a `null`; plain serde reads both as `None`.
+mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer, T: Serialize>(value: &Option<Option<T>>, s: S) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(inner) => inner.serialize(s),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(d).map(Some)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,4 +278,27 @@ pub struct AuditEntry {
     pub target_id: String,
     /// Field names and old/new flags; never tokens or content.
     pub detail: serde_json::Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_patch_tells_clearing_from_keeping() {
+        let clear = AdminUserPatch {
+            custom_connection_gateway: Some(None),
+            custom_connection_gateway_token: Some(None),
+            ..Default::default()
+        };
+        let keep = AdminUserPatch { is_active: Some(false), ..Default::default() };
+        for patch in [clear, keep, AdminUserPatch::default()] {
+            let json = serde_json::to_string(&patch).unwrap();
+            assert_eq!(serde_json::from_str::<AdminUserPatch>(&json).unwrap(), patch, "{json}");
+        }
+        let set = AdminUserPatch { custom_connection_gateway: Some(Some("wss://gw".into())), ..Default::default() };
+        let json = serde_json::to_value(&set).unwrap();
+        assert_eq!(json["custom_connection_gateway"], "wss://gw");
+        assert!(json.get("custom_connection_gateway_token").is_none());
+    }
 }

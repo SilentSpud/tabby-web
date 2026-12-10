@@ -91,7 +91,8 @@ pub async fn delete_config(id: i64) -> Result<(), ServerFnError> {
     b.delete_config(&v, id).await.map_err(ctx::err)
 }
 
-#[server(prefix = "/_sf", endpoint = "update_user")]
+/// JSON: URL encoding drops `None` fields, so an update clearing both fields arrived as no argument at all.
+#[server(prefix = "/_sf", endpoint = "update_user", input = leptos::server_fn::codec::Json)]
 pub async fn update_user(update: UserUpdate) -> Result<User, ServerFnError> {
     let (b, v) = ctx::get()?;
     b.update_user(&v, update).await.map_err(ctx::err)
@@ -136,7 +137,8 @@ pub mod admin {
         b.admin_user(&v, id).await.map_err(ctx::err)
     }
 
-    #[server(prefix = "/_sf/admin", endpoint = "update_user")]
+    /// JSON: URL encoding can't tell `Some(None)` (clear) from `None` (keep).
+    #[server(prefix = "/_sf/admin", endpoint = "update_user", input = leptos::server_fn::codec::Json)]
     pub async fn update_user(id: i64, patch: AdminUserPatch) -> Result<AdminUser, ServerFnError> {
         let (b, v) = ctx::get()?;
         b.admin_update_user(&v, id, patch).await.map_err(ctx::err)
