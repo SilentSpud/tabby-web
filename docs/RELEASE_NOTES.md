@@ -70,6 +70,8 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
   (`graph.windows.net`).
 - OIDC, Azure AD and Auth0 logins store the user's groups (`SOCIAL_AUTH_OIDC_GROUPS_CLAIM`,
   `SOCIAL_AUTH_AUTH0_GROUPS_CLAIM`) for group-based roles; LDAP groups come through an OIDC provider.
+- Logins no longer keep provider credentials nothing uses: refresh and ID tokens, and access tokens other than
+  GitHub's (the sponsor check needs that one). m0008 removes them from existing `extra_data`.
 - A login's `next` must be a local path or a URL on this host, `FRONTEND_URL` or `BACKEND_URL`; payloads such as
   `/\evil` and `https:evil` fall back to the default (B3).
 

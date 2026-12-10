@@ -708,7 +708,7 @@ async fn schema_round_trip_on_other_dialects() {
     }
 }
 
-/// What the migrations after m0005 do to existing rows (sessions, sync tokens). Rolls back to m0005 first, so safe on a used database.
+/// What the migrations after m0005 do to existing rows (sessions, sync tokens, provider tokens). Rolls back to m0005 first, so safe on a used database.
 async fn migrations_backfill(url: &str) {
     use sea_orm::ConnectionTrait;
     use sea_orm::sea_query::{Alias, Query};
@@ -741,7 +741,15 @@ async fn migrations_backfill(url: &str) {
     let hashed = add_user(&db, &format!("bf-hashed-{n}"), "").await;
     let kept = format!("kept-{n}");
     let hashed = set_user(&db, &hashed, |am| am.config_sync_token = Set(util::hash_sync_token(&kept))).await;
+    let links = [
+        add_social(&db, plain.id, "github", &format!("bf-{n}")).await,
+        add_social(&db, plain.id, "oidc", &format!("bf-{n}")).await,
+    ];
     Migrator::up(&db, None).await.unwrap();
+    for (link, has_token) in links.iter().zip([true, false]) {
+        let row = social_auth::Entity::find_by_id(link.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(row.extra().contains_key("access_token"), has_token, "{url}: {}", link.provider);
+    }
     let reload = |id: i64| {
         let db = db.clone();
         async move { user::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().config_sync_token }

@@ -334,7 +334,13 @@ async fn assert_adopted(
     let row = &e.rows().await[0];
     assert_eq!((row.provider.as_str(), row.uid.as_str(), row.user_id), (provider, canonical, owner.id));
     let extra = row.extra();
-    assert_eq!(extra["access_token"], json!(if provider == "github" { "gho_frank" } else { "at-123" }));
+    // Only GitHub's access token is kept, for the sponsor check; no provider's refresh or ID token is
+    if provider == "github" {
+        assert_eq!(extra["access_token"], json!("gho_frank"));
+    } else {
+        assert!(extra.get("access_token").is_none(), "{provider}: {extra:?}");
+    }
+    assert!(extra.get("refresh_token").is_none() && extra.get("id_token").is_none(), "{provider}: {extra:?}");
     assert!(extra["auth_time"].as_i64().unwrap() >= now() - 60, "{provider}: extra_data refreshed");
 }
 
@@ -356,10 +362,7 @@ async fn gitlab_row_adopted() {
     e.userinfo(json!({"id": 42, "username": "gl", "email": "gl@example.test", "name": "Gil Lab", "confirmed_at": "2020-01-01"}));
     assert_adopted(&e, "gitlab", "42", "42", "c", None).await;
     let extra = e.rows().await[0].extra();
-    assert_eq!(
-        (extra["id"].clone(), extra["expires"].clone(), extra["refresh_token"].clone()),
-        (json!(42), json!(3600), json!("rt-123"))
-    );
+    assert_eq!((extra["id"].clone(), extra["expires"].clone()), (json!(42), json!(3600)));
 }
 
 #[tokio::test]
@@ -396,7 +399,6 @@ async fn azure_tenant_row_adopted() {
     assert_adopted(&e, "azuread-tenant-oauth2", "az-sub", "az-sub", "c", Some(c)).await;
     let extra = e.rows().await[0].extra();
     assert_eq!(extra["groups"], json!(["ops"]));
-    assert!(extra["id_token"].as_str().is_some_and(|t| !t.is_empty()));
     assert_eq!(extra["first_name"], json!("Ann"));
 }
 
