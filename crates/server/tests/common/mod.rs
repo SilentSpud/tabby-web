@@ -75,8 +75,20 @@ pub async fn add_config(db: &DatabaseConnection, user_id: i64, name: &str) -> i6
 
 /// `contract/seed.py`'s users and configs.
 pub async fn env() -> Env {
-    let env: HashMap<&str, String> =
+    env_with(&[]).await
+}
+
+/// [`env`] with more settings.
+pub async fn env_with(extra: &[(&str, &str)]) -> Env {
+    let state = seeded(extra).await;
+    Env { db: state.db.clone(), app: build_router(state) }
+}
+
+/// The state [`env_with`] builds its router from, to change before building.
+pub async fn seeded(extra: &[(&str, &str)]) -> AppState {
+    let mut env: HashMap<&str, String> =
         [("DATABASE_URL", "sqlite://:memory:".to_owned()), ("SECRET_KEY", "test".to_owned())].into_iter().collect();
+    env.extend(extra.iter().map(|(k, v)| (*k, (*v).to_owned())));
     let settings = Settings::from_env(&|k| env.get(k).cloned()).unwrap();
     let conn = db::connect(&settings.database_url).await.unwrap();
     db::migrate(&conn).await.unwrap();
@@ -85,7 +97,7 @@ pub async fn env() -> Env {
     add_config(&conn, alice.id, "Alice main").await;
     add_config(&conn, alice.id, "Alice spare").await;
     add_config(&conn, bob.id, "Bob main").await;
-    Env { app: build_router(AppState::new(settings, conn.clone())), db: conn }
+    AppState::new(settings, conn)
 }
 
 pub async fn call(

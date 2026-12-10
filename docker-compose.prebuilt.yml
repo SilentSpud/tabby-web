@@ -25,6 +25,11 @@ services:
         # Seconds; 0 turns one off. Header also bounds idle keep-alive connections:
         # - HTTP_HEADER_TIMEOUT=30
         # - HTTP_BODY_TIMEOUT=30
+        # Strict-Transport-Security on HTTPS requests (X-Forwarded-Proto: https); 0 sends none:
+        # - HSTS_MAX_AGE=31536000
+        # - HSTS_INCLUDE_SUBDOMAINS=1
+        # WebSocket sources the page may connect to (the connection gateways):
+        # - CSP_GATEWAY_SOURCES=wss://gateway.example.com
         #
         # OAuth Providers - uncomment and configure:
         # - SOCIAL_AUTH_GITHUB_KEY=your_github_client_id

@@ -8,7 +8,7 @@ This guide covers deploying Tabby Web in production, and upgrading an instance t
 - [Prerequisites](#prerequisites)
 - [Docker Compose Deployment](#docker-compose-deployment)
 - [Reverse Proxy Configuration](#reverse-proxy-configuration)
-- [Timeouts](#timeouts)
+- [Security Headers and Timeouts](#security-headers-and-timeouts)
 - [OAuth Provider Setup](#oauth-provider-setup)
 - [Administrators](#administrators)
 - [Roles and Connection Limits](#roles-and-connection-limits)
@@ -196,7 +196,48 @@ itself is always served by the `tabby` binary now. A login's `next` may only poi
 
 `https://tabby.sh` can't frame the instance or call its API; `ALLOW_TABBY_SH_EMBED` is ignored with a warning.
 
-## Timeouts
+## Security Headers and Timeouts
+
+### Content Security Policy
+
+Every response carries a `Content-Security-Policy`. The pages (`/`, `/login`, `/admin`) get a fresh nonce each
+time; the scripts Leptos inlines carry it, everything else loads from the site itself:
+
+```
+default-src 'self'; script-src 'self' 'nonce-<random>' 'wasm-unsafe-eval'; style-src 'self';
+style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:;
+frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+The page opens the WebSockets to the connection gateways, and users can enter their own gateway, so
+`connect-src` allows any `ws:`/`wss:` URL by default. If users only use the gateways you register, list them
+instead: `CSP_GATEWAY_SOURCES="wss://gw1.example.com wss://gw2.example.com"`.
+
+The Tabby app in the terminal iframe (`/terminal`, `/tabby-app/`) has its own policy:
+
+```
+default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self';
+object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'
+```
+
+`'wasm-unsafe-eval'` is for the terminal's image (sixel) decoder, `'unsafe-inline'` styles for the app's themes
+and the user's custom CSS, `data:`/`blob:` for icons, fonts, image previews and downloads. The app makes no
+network requests of its own: configs and connections go through the page. A change to the app that needs more
+(a worker, WebAssembly from elsewhere) goes in `terminal_csp` in `crates/server/src/security.rs`, which lists each
+source with its reason.
+
+Other responses (the API, redirects, error pages) get `default-src 'none'; frame-ancestors 'none'; base-uri 'none';
+form-action 'none'`. `X-Frame-Options` stays as before: `DENY`, and `SAMEORIGIN` for the terminal.
+
+### HSTS
+
+Requests that came over HTTPS (`X-Forwarded-Proto: https`, the same signal as the cookies' `Secure` flag) get
+`Strict-Transport-Security: max-age=31536000`. Browsers then refuse plain HTTP to that host for a year, so serve it
+over HTTPS for good before you expose it. `HSTS_MAX_AGE` sets the age in seconds (`0` sends no header),
+`HSTS_INCLUDE_SUBDOMAINS=1` adds `includeSubDomains`. Plain-HTTP requests never get the header.
+
+### Timeouts
 
 Against clients that hold connections open by sending slowly (slowloris):
 
@@ -493,3 +534,5 @@ A certificate or hostname error in the log means the gateway's certificate doesn
 - The image was built without the app (the page says so): `docker compose exec tabby ls /app/site/tabby-app`; rebuild
   after `git submodule update --init`.
 - Mixed content (HTTP/HTTPS) or a proxy that drops the WebSocket upgrade: check the browser console.
+- A gateway the page's policy doesn't allow: the console says `Refused to connect`; add it to
+  `CSP_GATEWAY_SOURCES`.

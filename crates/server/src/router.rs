@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::extract::Request;
-use axum::middleware::{from_fn, from_fn_with_state};
+use axum::middleware::from_fn_with_state;
 use http::Uri;
 use tower_http::trace::TraceLayer;
 
@@ -18,8 +18,9 @@ pub fn build(state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), session::layer))
         // Static files: no session or user lookup for each of the Tabby app's dozens of requests
         .merge(tabby_app::server::assets(&state.leptos))
+        .merge(web::terminal_routes(&state))
         .layer(from_fn_with_state(state.clone(), security::cors))
-        .layer(from_fn(security::headers))
+        .layer(from_fn_with_state(state.clone(), security::headers))
         .layer(TraceLayer::new_for_http().make_span_with(
             |req: &Request| tracing::debug_span!("request", method = %req.method(), uri = %redacted(req.uri())),
         ))

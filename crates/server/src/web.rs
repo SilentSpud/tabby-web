@@ -8,16 +8,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tabby_core::versions::{self, AppVersion};
 
-use crate::AppState;
+use tower_http::set_header::SetResponseHeaderLayer;
+
+use crate::{AppState, security};
 
 const NOT_FOUND: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n  <title>Not Found</title>\n</head>\n<body>\n  <h1>Not Found</h1><p>The requested resource was not found on this server.</p>\n</body>\n</html>\n";
 
 /// Moved here from the Node SSR server. The privacy policy and terms were the hosted tabby.sh service's.
 const HARDLINKS: &[(&str, &str)] =
     &[("cwd-detection", "https://github.com/SilentSpud/tabby/blob/master/docs/cwd-detection.md")];
-
-/// Only this instance may frame the terminal page.
-const FRAME_POLICY: &str = "frame-ancestors 'self';";
 
 /// The Tabby app, built by `webapp/` into `public/tabby-app/` and copied into the Leptos site root from there.
 pub struct WebAssets {
@@ -60,18 +59,8 @@ fn html(page: Option<&String>) -> Response {
     }
 }
 
-fn embeddable(page: Option<&String>) -> Response {
-    let mut res = html(page);
-    if res.status().is_success() {
-        let h = res.headers_mut();
-        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(FRAME_POLICY));
-        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
-    }
-    res
-}
-
 async fn terminal(State(state): State<AppState>) -> Response {
-    let mut res = embeddable(state.web.terminal.as_ref());
+    let mut res = html(state.web.terminal.as_ref());
     // Names the app's hashed bundles, so a cached copy would keep loading the previous deploy's
     res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     res
@@ -85,5 +74,15 @@ async fn go(Path(key): Path<String>) -> Response {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/terminal", get(terminal)).route("/go/{key}", get(go))
+    Router::new().route("/go/{key}", get(go))
+}
+
+/// `/terminal` and `/tabby-app/`: the Tabby app the page frames, under [`security::terminal_csp`].
+pub fn terminal_routes(state: &AppState) -> Router<AppState> {
+    let csp = HeaderValue::from_str(&security::terminal_csp()).expect("ASCII policy");
+    Router::new()
+        .route("/terminal", get(terminal))
+        .merge(tabby_app::server::terminal_assets(&state.leptos, csp.clone()))
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp))
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
 }

@@ -65,6 +65,9 @@ Read from the environment, or from `.env` in the working directory.
 | `CORS_EXTRA_URL` | `FRONTEND_URL` | Origin allowed to call `/api/1/` with credentials |
 | `SESSION_COOKIE_DOMAIN` | the CORS host | Session cookie domain in split deployments |
 | `HTTP_HEADER_TIMEOUT`, `HTTP_BODY_TIMEOUT` | `30` | Seconds to send a request's headers (also the idle keep-alive limit) and between body chunks; `0` is off |
+| `HSTS_MAX_AGE` | `31536000` | `Strict-Transport-Security` age on HTTPS requests (`X-Forwarded-Proto: https`); `0` sends none |
+| `HSTS_INCLUDE_SUBDOMAINS` | off | Adds `includeSubDomains` |
+| `CSP_GATEWAY_SOURCES` | `ws: wss:` | Where the page may open gateway WebSockets ([CSP](docs/DEPLOYMENT.md#content-security-policy)) |
 | `SOCIAL_AUTH_*` | unset | [Login providers](#authentication-providers) |
 | `CONNECTION_GATEWAY_AUTH_CA`, `_CERTIFICATE`, `_KEY` | unset | PEM files for gateway admin connections; must exist at startup |
 | `CONNECTION_GATEWAY_TLS_INSECURE` | off | Skip gateway certificate and hostname checks (the Django behaviour) |

@@ -41,6 +41,10 @@ pub struct Settings {
     pub github_eligible_sponsorships: Vec<String>,
     pub github_sponsors_min_payment: Option<u32>,
     pub http: HttpTimeouts,
+    /// `Strict-Transport-Security` for requests that came over HTTPS; `None` sends none.
+    pub hsts: Option<Hsts>,
+    /// Sources the main page may open WebSockets to besides its own origin: the gateways, which users can pick.
+    pub csp_gateway_sources: String,
     /// Set variables that no longer do anything, for one startup warning each.
     pub ignored: Vec<&'static str>,
 }
@@ -53,6 +57,19 @@ pub struct HttpTimeouts {
     pub header: Option<Duration>,
     /// Longest pause between two chunks of a request body.
     pub body: Option<Duration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hsts {
+    pub max_age: u64,
+    pub include_subdomains: bool,
+}
+
+impl Hsts {
+    pub fn header(&self) -> String {
+        let sub = if self.include_subdomains { "; includeSubDomains" } else { "" };
+        format!("max-age={}{sub}", self.max_age)
+    }
 }
 
 /// How cookies are scoped, derived from `FRONTEND_URL` the way `settings.py` does it.
@@ -82,6 +99,18 @@ fn parse_secs(env: Env, name: &'static str, default: u64) -> Result<Option<Durat
         None => default,
     };
     Ok((secs > 0).then(|| Duration::from_secs(secs)))
+}
+
+/// Space-separated CSP sources, e.g. `wss://gw.example.com`; nothing that could end the directive.
+fn parse_csp_sources(env: Env, name: &'static str, default: &str) -> Result<String, ConfigError> {
+    let value = get(env, name).unwrap_or_else(|| default.to_owned());
+    if value.chars().any(|c| matches!(c, ';' | ',' | '\'' | '"') || c.is_control()) {
+        return Err(ConfigError::Invalid {
+            name,
+            reason: "expected space-separated sources such as wss://gw.example.com".into(),
+        });
+    }
+    Ok(value.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 fn parse_url(env: Env, name: &'static str) -> Result<Option<Url>, ConfigError> {
@@ -174,6 +203,10 @@ impl Settings {
         .into_iter()
         .filter(|k| get(env, k).is_some())
         .collect();
+        let hsts = parse_secs(env, "HSTS_MAX_AGE", 31_536_000)?.map(|age| Hsts {
+            max_age: age.as_secs(),
+            include_subdomains: parse_bool(get(env, "HSTS_INCLUDE_SUBDOMAINS").as_deref()),
+        });
         Ok(Settings {
             database_url,
             port,
@@ -193,6 +226,8 @@ impl Settings {
                 header: parse_secs(env, "HTTP_HEADER_TIMEOUT", 30)?,
                 body: parse_secs(env, "HTTP_BODY_TIMEOUT", 30)?,
             },
+            hsts,
+            csp_gateway_sources: parse_csp_sources(env, "CSP_GATEWAY_SOURCES", "ws: wss:")?,
             ignored,
         })
     }
@@ -409,5 +444,28 @@ mod tests {
         assert!(
             settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k"), ("HTTP_HEADER_TIMEOUT", "5s")]).is_err()
         );
+    }
+
+    #[test]
+    fn hsts_and_csp() {
+        let s = settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k")]).unwrap();
+        assert_eq!(s.hsts.unwrap().header(), "max-age=31536000");
+        assert_eq!(s.csp_gateway_sources, "ws: wss:");
+        let s = settings(&[
+            ("DATABASE_URL", "sqlite://"),
+            ("SECRET_KEY", "k"),
+            ("HSTS_MAX_AGE", "600"),
+            ("HSTS_INCLUDE_SUBDOMAINS", "1"),
+            ("CSP_GATEWAY_SOURCES", " wss://gw.example.com   wss://gw2.example.com "),
+        ])
+        .unwrap();
+        assert_eq!(s.hsts.unwrap().header(), "max-age=600; includeSubDomains");
+        assert_eq!(s.csp_gateway_sources, "wss://gw.example.com wss://gw2.example.com");
+        let s = settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k"), ("HSTS_MAX_AGE", "0")]).unwrap();
+        assert_eq!(s.hsts, None);
+        for bad in ["wss:; script-src *", "'unsafe-inline'", "a,b", "a\nb"] {
+            let r = settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k"), ("CSP_GATEWAY_SOURCES", bad)]);
+            assert!(r.is_err(), "{bad}");
+        }
     }
 }

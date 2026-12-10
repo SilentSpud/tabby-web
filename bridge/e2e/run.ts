@@ -1,5 +1,6 @@
 // End to end against the real server (plan §4.6 step 6): login, config switch, settings, admin refusal and an
-// audited admin change, and the bridge contract with a real Tabby build in the iframe.
+// audited admin change, and the bridge contract with a real Tabby build in the iframe. Any Content Security
+// Policy violation, in the page or the iframe, fails the run.
 //
 //   cd bridge && bun run build && bun run test:e2e    (E2E_RELEASE=1 for a release site; it runs cargo leptos build)
 import { chromium } from 'playwright'
@@ -12,9 +13,21 @@ function check (ok: boolean, what: string): void {
   if (!ok) failures.push(what)
 }
 
-async function newPage (browser: Browser, errors: string[]): Promise<Page> {
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+const CSP = 'CSP violation: '
+
+async function newPage (browser: Browser, errors: string[], violations: string[]): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  // Every frame, the cross-origin terminal included, reports what its policy blocked
+  await context.addInitScript(prefix => {
+    document.addEventListener('securitypolicyviolation', e => {
+      console.error(`${prefix}${e.effectiveDirective} blocked ${e.blockedURI || 'inline'} in ${e.documentURI}`)
+    })
+  }, CSP)
+  const page = await context.newPage()
+  page.on('console', m => {
+    if (m.text().startsWith(CSP)) violations.push(m.text())
+    else if (m.type() === 'error') errors.push(m.text())
+  })
   page.on('pageerror', e => { errors.push(e.message); if (process.env.E2E_STACKS) console.log('PAGEERROR', e.stack) })
   // Failed requests explain most hangs, e.g. a missing /pkg or /bridge asset
   page.on('requestfailed', r => { errors.push(`request failed: ${r.url()} (${r.failure()?.errorText ?? ''})`) })
@@ -54,15 +67,16 @@ async function main (): Promise<void> {
   const base = server.base
   const browser = await chromium.launch()
   const errors: string[] = []
+  const violations: string[] = []
   try {
     // Anonymous: a temporary config, Tabby running, the nudge to log in
-    const anon = await newPage(browser, errors)
+    const anon = await newPage(browser, errors, violations)
     await anon.goto(`${base}/`)
     await terminal(anon)
     check(await anon.getByText('To save profiles and settings').isVisible(), 'anonymous visitor is asked to log in')
 
     // A new GitHub user signs up; the page makes them a config
-    const dave = await newPage(browser, errors)
+    const dave = await newPage(browser, errors, violations)
     await login(dave, base, 'dave')
     const frame = await terminal(dave)
     let me = await api(dave, '/api/1/user')
@@ -115,6 +129,8 @@ async function main (): Promise<void> {
     check(me.custom_connection_gateway === 'wss://gw.example.test' && me.custom_connection_gateway_token === 'gw-token', 'Settings → Apply saves the gateway')
 
     // The admin zone refuses a non-staff session and a valid sync token
+    const policy = (await dave.goto(`${base}/`))?.headers()['content-security-policy'] ?? ''
+    check(/script-src 'self' 'nonce-[\w-]{22}'/.test(policy) && policy.includes("frame-src 'self'"), 'the page carries a nonce CSP framing only the terminal origin')
     const refused = await dave.goto(`${base}/admin`)
     check(refused?.status() === 403, 'non-staff session gets 403 on /admin')
     const token = await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${ALICE_TOKEN}` } })
@@ -124,7 +140,7 @@ async function main (): Promise<void> {
     await token.close()
 
     // A staff member deactivates dave; the change is in the audit log
-    const alice = await newPage(browser, errors)
+    const alice = await newPage(browser, errors, violations)
     await login(alice, base, 'alice-gh')
     await alice.goto(`${base}/admin/users`)
     await alice.getByRole('link', { name: 'dave' }).click()
@@ -152,6 +168,7 @@ async function main (): Promise<void> {
   // Tabby's own dist logs its missing optional assets, the 403 pages log their status and navigations abort requests
   const real = errors.filter(e => !/403|favicon|Failed to load resource|^\d{3} |ERR_ABORTED/.test(e))
   check(real.length === 0, `no console errors${real.length ? `: ${real.join(' | ')}` : ''}`)
+  check(violations.length === 0, `no CSP violations${violations.length ? `: ${[...new Set(violations)].join(' | ')}` : ''}`)
   if (failures.length) {
     console.error(`\n${failures.length} failed`)
     process.exitCode = 1

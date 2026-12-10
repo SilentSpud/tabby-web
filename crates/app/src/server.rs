@@ -23,6 +23,11 @@ pub use crate::api::backend::Viewer;
 /// server_fn buffers the whole body without a cap, and anyone can reach `/_sf/`; the UI's calls are tiny.
 pub const BODY_LIMIT: usize = 256 * 1024;
 
+/// The CSP nonce the server chose for this request, put in its extensions before the UI runs; the Leptos
+/// hydration and resource scripts carry it.
+#[derive(Clone, Debug)]
+pub struct CspNonce(pub Arc<str>);
+
 /// Everything [`router`] needs from the server.
 pub struct UiOptions {
     /// From `leptos::config::get_configuration` (Cargo.toml metadata, overridable with `LEPTOS_*` env vars).
@@ -49,7 +54,13 @@ pub fn router(opts: UiOptions) -> Router {
         .leptos_routes_with_context(
             &state,
             generate_route_list(App),
-            move || provide_context(backend.clone()),
+            move || {
+                provide_context(backend.clone());
+                let nonce = use_context::<http::request::Parts>().and_then(|p| p.extensions.get::<CspNonce>().cloned());
+                if let Some(CspNonce(n)) = nonce {
+                    provide_context(leptos::nonce::Nonce::from_value(n));
+                }
+            },
             move || shell(leptos.clone()),
         )
         .fallback(move || async move { (opts.not_found)() })
@@ -84,23 +95,30 @@ fn dir(path: PathBuf) -> ServeDir {
     ServeDir::new(path).precompressed_br().precompressed_gzip()
 }
 
-/// The Tabby app (webapp/) may only be framed by this instance, as /terminal, which serves its index.html.
-fn frameable<S>(files: S) -> SetResponseHeader<SetResponseHeader<S, HeaderValue>, HeaderValue> {
-    let csp = HeaderValue::from_static("frame-ancestors 'self';");
-    let files = SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp).layer(files);
-    SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")).layer(files)
+/// The terminal's own policy (the caller's), so `/tabby-app/index.html` opened directly gets what `/terminal` does.
+fn terminal_policy<S>(csp: HeaderValue, files: S) -> SetResponseHeader<S, HeaderValue> {
+    SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp).layer(files)
 }
 
-/// The built site's static files: `/pkg`, `/bridge`, `/tabby-app` (not `/app`, which redirects old Angular links
-/// to `/`), `/fonts`, `/logo.svg` and `/favicon.png`. None of them reads the session, so the caller mounts these
-/// outside its session and auth layers.
+/// The Tabby app (webapp/) under `/tabby-app`, on the main origin or the app's own (`APP_ORIGIN`).
+pub fn terminal_assets<S: Clone + Send + Sync + 'static>(leptos: &LeptosOptions, csp: HeaderValue) -> Router<S> {
+    let site = PathBuf::from(leptos.site_root.as_ref());
+    Router::new()
+        .nest_service(
+            "/tabby-app/assets",
+            terminal_policy(csp.clone(), cached(IMMUTABLE, dir(site.join("tabby-app/assets")))),
+        )
+        .nest_service("/tabby-app", terminal_policy(csp, cached(REVALIDATE, dir(site.join("tabby-app")))))
+}
+
+/// The built site's static files: `/pkg`, `/bridge`, `/fonts`, `/logo.svg` and `/favicon.png` (the Tabby app is
+/// [`terminal_assets`]). None of them reads the session, so the caller mounts these outside its session and auth
+/// layers.
 pub fn assets<S: Clone + Send + Sync + 'static>(leptos: &LeptosOptions) -> Router<S> {
     let site = PathBuf::from(leptos.site_root.as_ref());
     Router::new()
         .nest_service("/pkg", cached(REVALIDATE, dir(site.join(leptos.site_pkg_dir.as_ref()))))
         .nest_service("/bridge", cached(REVALIDATE, dir(site.join("bridge"))))
-        .nest_service("/tabby-app/assets", frameable(cached(IMMUTABLE, dir(site.join("tabby-app/assets")))))
-        .nest_service("/tabby-app", frameable(cached(REVALIDATE, dir(site.join("tabby-app")))))
         .nest_service("/fonts", cached(DAY, ServeDir::new(site.join("fonts"))))
         .route_service("/logo.svg", cached(DAY, ServeFile::new(site.join("logo.svg"))))
         .route_service("/favicon.png", cached(DAY, ServeFile::new(site.join("favicon.png"))))

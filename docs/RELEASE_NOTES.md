@@ -45,8 +45,11 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 - It stops on `SIGINT` and shuts down gracefully.
 - amd64 and arm64, as before.
 
-### Timeouts
+### Security headers and timeouts
 
+- A Content Security Policy on every response: nonce-based for the pages, a separate one for the Tabby app, and
+  `CSP_GATEWAY_SOURCES` for the gateways the page may connect to.
+- `Strict-Transport-Security` on HTTPS requests (`HSTS_MAX_AGE`, `HSTS_INCLUDE_SUBDOMAINS`).
 - Header and body read timeouts against slow clients (`HTTP_HEADER_TIMEOUT`, `HTTP_BODY_TIMEOUT`).
 
 ### Accounts and login
