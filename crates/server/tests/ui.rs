@@ -43,6 +43,10 @@ async fn link(db: &DatabaseConnection, user_id: i64, provider: &str, uid: &str) 
     .id
 }
 
+/// Page renders in two tests' runtimes at once occasionally never finish (about 1 run in 20): the tests run one
+/// at a time. The server itself renders concurrently without trouble; this is about several runtimes in one process.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 enum Who<'a> {
     Anonymous,
     Session(&'a str),
@@ -81,6 +85,7 @@ async fn server_fn(app: &Router, path: &str, form: &str, who: &Who<'_>, site: &s
 
 #[tokio::test]
 async fn pages_render_with_django_headers() {
+    let _serial = SERIAL.lock().await;
     let e = env().await;
     for path in ["/", "/login"] {
         let (status, h, body) = page(&e.app, path, &Who::Anonymous).await;
@@ -106,6 +111,7 @@ async fn pages_render_with_django_headers() {
 
 #[tokio::test]
 async fn logged_in_page_leaves_the_xsrf_cookie_for_logout() {
+    let _serial = SERIAL.lock().await;
     let e = env().await;
     let alice = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "alice").unwrap();
     let key = session_for(&e.db, alice.id).await;
@@ -119,6 +125,7 @@ async fn logged_in_page_leaves_the_xsrf_cookie_for_logout() {
 
 #[tokio::test]
 async fn admin_zone_is_session_and_staff_only() {
+    let _serial = SERIAL.lock().await;
     let e = env().await;
     let alice = make_staff(&e.db, "alice", false).await;
     let bob = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "bob").unwrap();
@@ -146,6 +153,7 @@ async fn admin_zone_is_session_and_staff_only() {
 
 #[tokio::test]
 async fn admin_toggle_writes_an_audit_row() {
+    let _serial = SERIAL.lock().await;
     let e = env().await;
     let alice = make_staff(&e.db, "alice", true).await;
     let bob = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "bob").unwrap();
@@ -171,6 +179,7 @@ async fn admin_toggle_writes_an_audit_row() {
 
 #[tokio::test]
 async fn b15_settings_disconnects_any_login_but_the_last() {
+    let _serial = SERIAL.lock().await;
     let e = env().await;
     let alice = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "alice").unwrap();
     let bob = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "bob").unwrap();
@@ -204,6 +213,7 @@ async fn b15_settings_disconnects_any_login_but_the_last() {
 
 #[tokio::test]
 async fn pages_render_in_the_negotiated_locale() {
+    let _serial = SERIAL.lock().await;
     let e = env().await;
     let alice = make_staff(&e.db, "alice", true).await;
     let key = session_for(&e.db, alice.id).await;
@@ -244,6 +254,7 @@ async fn pages_render_in_the_negotiated_locale() {
 
 #[tokio::test]
 async fn server_fn_bodies_are_capped() {
+    let _serial = SERIAL.lock().await;
     let e = env().await;
     let alice = user::Entity::find().all(&e.db).await.unwrap().into_iter().find(|u| u.username == "alice").unwrap();
     let key = session_for(&e.db, alice.id).await;
