@@ -79,6 +79,8 @@ fn settings(variant: &str, sb: &Sandbox) -> Settings {
         ("SOCIAL_AUTH_GITHUB_SECRET", "gh-secret".to_owned()),
         ("CONNECTION_GATEWAY_AUTH_CERTIFICATE", sb.cert.display().to_string()),
         ("CONNECTION_GATEWAY_AUTH_KEY", sb.cert.display().to_string()),
+        // Django handed gateway tokens to anyone; the contract still holds with the login requirement off
+        ("CONNECTION_GATEWAY_REQUIRE_LOGIN", "0".to_owned()),
     ]
     .into_iter()
     .collect();

@@ -27,6 +27,11 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 - **`/demo` is gone.** It booted upstream's newest Tabby from `api.tabby.sh`; it now returns 404, and `add-version`
   no longer downloads `tabby-web-demo`. `/go/privacy-policy` and `/go/terms-of-use` (the hosted tabby.sh service's)
   are gone too.
+- **Shared gateways need a login.** `POST /api/1/gateways/choose` refuses anonymous callers unless
+  `CONNECTION_GATEWAY_REQUIRE_LOGIN=0`, and limits how many tokens each user (or, anonymously, each IP) gets: 20
+  requests a minute, and no more tokens per minute than the user's connection limit. Open connections are still
+  only counted in the page; the gateway protocol gives the server no way to see them
+  ([details](DEPLOYMENT.md#gateway-access-and-limits)).
 - **Connection limits are roles.** They're seeded on first start from `GITHUB_ELIGIBLE_SPONSORSHIPS` and
   `GITHUB_SPONSORS_MIN_PAYMENT`, which are ignored afterwards; `force_pro` users get the "Unlimited" role. Manage
   roles in the admin zone or with `tabby role`.

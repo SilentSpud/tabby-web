@@ -67,6 +67,7 @@ Read from the environment, or from `.env` in the working directory.
 | `SOCIAL_AUTH_*` | unset | [Login providers](#authentication-providers) |
 | `CONNECTION_GATEWAY_AUTH_CA`, `_CERTIFICATE`, `_KEY` | unset | PEM files for gateway admin connections; must exist at startup |
 | `CONNECTION_GATEWAY_TLS_INSECURE` | off | Skip gateway certificate and hostname checks (the Django behaviour) |
+| `CONNECTION_GATEWAY_REQUIRE_LOGIN` | on | Only signed-in users get shared gateway tokens; `0`/`false`/`off` lets anonymous visitors connect, limited per IP ([details](docs/DEPLOYMENT.md#gateway-access-and-limits)) |
 | `GITHUB_ELIGIBLE_SPONSORSHIPS`, `GITHUB_SPONSORS_MIN_PAYMENT` | unset | Seed the roles on first start only; see [roles](docs/DEPLOYMENT.md#roles-and-connection-limits) |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
 | `LEPTOS_SITE_ROOT` and other `LEPTOS_*` | set in the image | Where the UI's compiled assets are |

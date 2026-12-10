@@ -71,7 +71,8 @@ async fn serve(settings: Settings, migrate: bool) -> anyhow::Result<()> {
     let app = router::build(AppState::new(settings, conn));
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("binding {addr}"))?;
     tracing::info!("listening on http://{addr}");
-    axum::serve(listener, app)
+    // The peer address keys the per-IP gateway limit when anonymous gateway use is allowed
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
