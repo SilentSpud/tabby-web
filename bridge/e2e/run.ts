@@ -25,6 +25,15 @@ async function newPage (browser: Browser, errors: string[]): Promise<Page> {
 const api = async (page: Page, path: string): Promise<any> =>
   await page.evaluate(async p => await (await fetch(p)).json(), path)
 
+// POST /api/1/gateways/choose the way the bridge does it, CSRF header included
+const choose = async (page: Page): Promise<{ status: number, detail: unknown }> =>
+  await page.evaluate(async () => {
+    const xsrf = document.cookie.split('; ').find(c => c.startsWith('XSRF-TOKEN='))?.slice(11)
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {}) }
+    const res = await fetch('/api/1/gateways/choose', { method: 'POST', headers, body: '{}', credentials: 'include' })
+    return { status: res.status, detail: (await res.json()).detail }
+  })
+
 // waitForFunction doesn't await an async predicate, so poll from here
 async function until (what: () => Promise<boolean>, timeout = 15_000): Promise<boolean> {
   for (const end = Date.now() + timeout; Date.now() < end;) {
@@ -60,6 +69,8 @@ async function main (): Promise<void> {
     await anon.goto(`${base}/`)
     await terminal(anon)
     check(await anon.getByText('To save profiles and settings').isVisible(), 'anonymous visitor is asked to log in')
+    const anonChoose = await choose(anon)
+    check(anonChoose.status === 403 && anonChoose.detail === 'Log in to connect through a connection gateway.', 'anonymous visitors get no gateway token')
 
     // A new GitHub user signs up; the page makes them a config
     const dave = await newPage(browser, errors)
@@ -67,6 +78,8 @@ async function main (): Promise<void> {
     const frame = await terminal(dave)
     let me = await api(dave, '/api/1/user')
     check(me.username === 'dave' && me.active_config !== null, 'GitHub sign-up lands on / with an active config')
+    // No gateway is registered: past the login check, the server finds none
+    check((await choose(dave)).status === 503, 'a signed-in user gets past the gateway login check')
 
     // Bridge contract: everything Tabby calls on `window.__connector__`
     const contract = await frame.evaluate(async () => {
@@ -104,6 +117,20 @@ async function main (): Promise<void> {
     await dave.locator('.list-action').first().click()
     check(await until(async () => await active() === first), 'switching back makes the first config active')
 
+    // The sync token is stored hashed: Settings shows a new one once, and it works
+    await openDialog(dave, 'Settings')
+    check(await dave.locator('#dlg-sync-token').count() === 0, 'Settings shows no stored sync token')
+    await dave.locator('dialog[open] button[title="Regenerate"]').click()
+    await dave.locator('dialog[open] .dlg-confirm button', { hasText: 'Regenerate' }).click()
+    await dave.locator('#dlg-sync-token').waitFor()
+    const synced = await dave.locator('#dlg-sync-token').inputValue()
+    check(/^[0-9a-f]{128}$/.test(synced) && await dave.getByText("you won't see it again").isVisible(), 'a regenerated token is shown once')
+    const byToken = await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${synced}` } })
+    check((await (await byToken.request.get(`${base}/api/1/user`)).json()).username === 'dave', 'the shown token works')
+    await byToken.close()
+    await dave.getByRole('button', { name: 'Cancel' }).click()
+    await dave.locator('dialog[open]').waitFor({ state: 'detached' }).catch(() => {})
+
     // Settings → Apply writes the gateway pair
     await openDialog(dave, 'Settings')
     await dave.getByText('Use a custom connection gateway').click()
@@ -138,6 +165,16 @@ async function main (): Promise<void> {
     check((await api(alice, `/api/1/user`)).username === 'alice', 'admin session still works')
     const after = await dave.goto(`${base}/`)
     check(after?.ok() === true && await dave.getByTitle('Log in').count() === 1, 'the deactivated user is logged out')
+
+    // Log out everywhere from a second browser ends the first one's session too
+    const alice2 = await newPage(browser, errors)
+    await login(alice2, base, 'alice-gh')
+    await openDialog(alice2, 'Settings')
+    await alice2.getByRole('button', { name: 'Log out everywhere' }).first().click()
+    await alice2.locator('dialog[open] .dlg-confirm button', { hasText: 'Log out everywhere' }).click()
+    check(await until(async () => await alice2.getByTitle('Log in').count() === 1), 'log out everywhere signs this browser out')
+    await alice.goto(`${base}/`)
+    check(await alice.getByTitle('Log in').count() === 1, 'and every other browser')
   } catch (e) {
     // Leave the next failure self-explaining: where each page was and what it logged
     for (const page of browser.contexts().flatMap(c => c.pages())) {
