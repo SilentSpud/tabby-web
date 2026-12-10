@@ -24,6 +24,11 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
   submodule into the image, in place of upstream's `tabby-web-container` from npm. `add-version`,
   `remove-version`, `/app-dist`, the admin zone's Versions page, `APP_DIST_STORAGE` and `NPM_REGISTRY` are gone
   (the two variables are ignored with a warning); `/api/1/versions` lists the one bundled version.
+- **SSH works in the browser, end to end.** The desktop app's Rust SSH client runs in the page as WebAssembly and
+  only its encrypted stream goes through the connection gateway: password, key (from the vault) and
+  keyboard-interactive logins, host key verification against the config's known hosts, SFTP, jump hosts and
+  SOCKS/HTTP proxies. Agents, X11 and port forwarding stay desktop-only. A Content Security Policy in front of the
+  app must allow `'wasm-unsafe-eval'`; building the image needs clang and `wasm-bindgen-cli` (the Dockerfile has them).
 - **`/demo` is gone.** It booted upstream's newest Tabby from `api.tabby.sh`; it now returns 404, and `add-version`
   no longer downloads `tabby-web-demo`. `/go/privacy-policy` and `/go/terms-of-use` (the hosted tabby.sh service's)
   are gone too.

@@ -155,6 +155,12 @@ git add vendor/tabby
 
 `TABBY_SRC=<path>` builds from another checkout instead (e.g. `../tabby` while working on both).
 
+SSH runs in the browser: the build compiles the desktop app's Rust SSH client (`crates/tabby-ssh-web` in the Tabby
+sources) to WebAssembly with `webapp/scripts/ssh-wasm.mjs`, which `build` and `dev` run first. It needs the
+`wasm32-unknown-unknown` Rust target, clang (ring's C code is compiled for wasm32), `wasm-bindgen-cli` at the version
+that crate pins (`cargo install wasm-bindgen-cli --version <x> --locked`; the script says which) and, optionally,
+`wasm-opt` from binaryen. `TABBY_SSH_WASM=<dir>` uses a prebuilt one instead. `typecheck` and `test` don't need it.
+
 Checks, as CI runs them:
 
 ```shell
@@ -187,7 +193,12 @@ renders the same text.
 
 # Security
 
+* SSH connections are end to end: the SSH client runs in your browser, so keys, passwords and the session's
+  plaintext never reach Tabby Web or the gateway, which only relays the encrypted stream. Host keys are verified
+  against the known hosts in your config. Agent authentication, agent and X11 forwarding, port forwarding and proxy
+  commands need the desktop app.
 * SSH and Telnet traffic passes through a connection gateway. It's encrypted in transit, and Tabby Web verifies the
-  gateway's certificate and hostname before handing it a token. A compromised gateway can still read your traffic.
+  gateway's certificate and hostname before handing it a token. A compromised gateway can still read Telnet
+  traffic, and see which hosts you connect to.
 * You can reduce that risk by [hosting your own gateway](https://github.com/Eugeny/tabby-connection-gateway), or
   your own copy of Tabby Web altogether.

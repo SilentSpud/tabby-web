@@ -470,6 +470,12 @@ The image carries the Tabby app it was built with (the `vendor/tabby` submodule,
 version is a new image. There is nothing to install, and `APP_DIST_STORAGE` and `NPM_REGISTRY` are ignored with a
 warning. An old `app-dist` volume can be removed.
 
+SSH runs in the browser: the app loads its SSH client, about 700 kB of gzipped WebAssembly
+(`/tabby-app/assets/tabby_ssh_web_bg-*.wasm`), on the first SSH connection. If you put a Content Security Policy in
+front of `/tabby-app/` or `/terminal`, its `script-src` must allow `'wasm-unsafe-eval'`, or SSH connections fail with a
+WebAssembly compile error; the `connect-src` must allow the gateways' `wss://` URLs, as for Telnet. A proxy that
+compresses responses should include `application/wasm`.
+
 ## Connection Gateway
 
 For SSH and Telnet you need a [tabby-connection-gateway](https://github.com/Eugeny/tabby-connection-gateway).

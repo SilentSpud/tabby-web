@@ -31,8 +31,8 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 | `style/tabby.css` | The UI's stylesheet, bundled by cargo-leptos |
 | `public/` | Static assets copied into the site root: fonts and icons; the bridge and the Tabby app build into it |
 | `docs/` | `DEPLOYMENT.md` (deployment and upgrade guide), `RELEASE_NOTES.md`, `MIGRATION_PLAN.md` |
-| `webapp/` | The Tabby app in the terminal iframe: the fork's Solid UI from `vendor/tabby` (git submodule) on the web platform in `webapp/src/platform/`, built with Tabby's Vite config into `public/tabby-app/` (git-ignored) |
-| `Dockerfile` | Bun bridge + webapp → cargo-leptos site → cross-compiled `tabby` → Debian slim runtime, run as `tabby` on 8080 by `scripts/docker/` |
+| `webapp/` | The Tabby app in the terminal iframe: the fork's Solid UI from `vendor/tabby` (git submodule) on the web platform in `webapp/src/platform/`, built with Tabby's Vite config into `public/tabby-app/` (git-ignored). `src/platform/ssh/` runs SSH in the page: the desktop's Rust client as WebAssembly behind tabby-ssh's russh shim, over gateway sockets |
+| `Dockerfile` | Bun bridge + webapp + SSH wasm → cargo-leptos site → cross-compiled `tabby` → Debian slim runtime, run as `tabby` on 8080 by `scripts/docker/` |
 
 ## Commands
 
@@ -67,7 +67,8 @@ mocks only: don't claim a login flow works unless it was exercised against a rea
 ## Toolchain
 
 Rust stable (no `rust-toolchain.toml`; the image pins `RUST_VERSION`), cargo-leptos 0.3.13, Bun 1.x, wasm-opt from
-binaryen. `Cargo.lock` holds the exact versions. Leptos breaks APIs between minor releases, so the `leptos*` crates,
+binaryen. The webapp build also compiles the SSH client (vendor/tabby's `crates/tabby-ssh-web`) to WebAssembly
+(`webapp/scripts/ssh-wasm.mjs`): clang, and `wasm-bindgen-cli` at the version that crate pins. `Cargo.lock` holds the exact versions. Leptos breaks APIs between minor releases, so the `leptos*` crates,
 `wasm-bindgen` and cargo-leptos move together. Bumping a toolchain or a major dependency is its own change on a
 `deps/` branch, never a side effect of a feature.
 
