@@ -644,6 +644,58 @@ async fn pending_sessions_expire_within_an_hour() {
 }
 
 #[tokio::test]
+async fn logout_everywhere_ends_every_session() {
+    let e = env().await;
+    let (mut laptop, mut phone, mut other) = (Jar::new(), Jar::new(), Jar::new());
+    e.login("github", "dave", None, &mut laptop).await;
+    e.login("github", "dave", None, &mut phone).await;
+    e.login("github", "erin", None, &mut other).await;
+    let dave = e.session_user(&laptop).await.unwrap();
+    assert_eq!(e.session_user(&phone).await, Some(dave));
+
+    let post = |jar: &Jar, csrf: bool| {
+        let cookies: Vec<String> = jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut req = Request::post("/api/1/auth/logout-everywhere")
+            .header(header::HOST, e.host)
+            .header(header::COOKIE, cookies.join("; "));
+        if csrf {
+            req = req.header("x-xsrf-token", jar.get("XSRF-TOKEN").cloned().unwrap_or_default());
+        }
+        e.app.clone().oneshot(req.body(Body::empty()).unwrap())
+    };
+    // CSRF applies, and a sync token can't do it
+    assert_eq!(post(&laptop, false).await.unwrap().status(), StatusCode::FORBIDDEN);
+    let u = user::Entity::find_by_id(dave).one(&e.db).await.unwrap().unwrap();
+    let u = tabby_core::users::regenerate_sync_token(&e.db, u).await.unwrap();
+    let token = u.config_sync_token.clone();
+    let res = e
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/api/1/auth/logout-everywhere")
+                .header(header::HOST, e.host)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(e.session_user(&phone).await, Some(dave));
+
+    let res = post(&laptop, true).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(cookies_of(&res).iter().any(|(name, _, expired)| name == "sessionid" && *expired));
+    assert_eq!(e.session_user(&laptop).await, None);
+    assert_eq!(e.session_user(&phone).await, None);
+    assert!(e.session_user(&other).await.is_some(), "other users stay logged in");
+    // The sync token is not a session and keeps working
+    let res = e.get_with("/api/1/user", &[("authorization", &format!("Bearer {token}"))], &mut Jar::new()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(u.id, dave);
+}
+
+#[tokio::test]
 async fn cookies_are_secure_behind_an_https_proxy() {
     let e = env().await;
     let set_cookies = |res: &Response<Body>| -> Vec<String> {

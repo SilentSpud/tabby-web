@@ -236,6 +236,7 @@ pub async fn merge_users(
         .exec(&txn)
         .await?;
     user::Entity::delete_by_id(loser_id).exec(&txn).await?;
+    crate::users::end_sessions(&txn, loser_id).await?;
     audit::record(
         &txn,
         actor,

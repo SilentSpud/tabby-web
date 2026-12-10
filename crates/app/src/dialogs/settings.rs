@@ -30,6 +30,7 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
     let has_github = move || ctx.links.with(|l| l.iter().any(|l| l.provider == "github"));
     let error = RwSignal::new(None::<String>);
     let confirm_regen = RwSignal::new(false);
+    let confirm_logout = RwSignal::new(false);
 
     let regenerate = move |_| {
         spawn_local(async move {
@@ -108,6 +109,21 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
                         <div class="grow">{tr!("settings.regenerate_warning")}</div>
                         <button class="btn btn-warning btn-sm" on:click=regenerate>{tr!("settings.regenerate")}</button>
                         <button class="btn btn-secondary btn-sm" on:click=move |_| confirm_regen.set(false)>{tr!("common.cancel")}</button>
+                    </div>
+                </Show>
+            </section>
+            <section class="mb-3 mt-4">
+                <h5>{tr!("settings.sessions")}</h5>
+                <small class="text-muted d-block mb-2">{tr!("settings.sessions_help")}</small>
+                <button class="btn btn-secondary" on:click=move |_| confirm_logout.set(true)>
+                    <Fa i=Icon::SignOut />
+                    <span>{tr!("settings.log_out_everywhere")}</span>
+                </button>
+                <Show when=move || confirm_logout.get()>
+                    <div class="alert alert-warning dlg-confirm">
+                        <div class="grow">{tr!("settings.log_out_everywhere_warning")}</div>
+                        <button class="btn btn-warning btn-sm" on:click=|_| browser::logout_everywhere()>{tr!("settings.log_out_everywhere")}</button>
+                        <button class="btn btn-secondary btn-sm" on:click=move |_| confirm_logout.set(false)>{tr!("common.cancel")}</button>
                     </div>
                 </Show>
             </section>

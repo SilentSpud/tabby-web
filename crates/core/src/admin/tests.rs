@@ -209,6 +209,52 @@ async fn delete_removes_what_the_user_owns() {
     assert!(matches!(delete_user(&db, &Actor::cli(), u.id).await, Err(CoreError::NotFound)));
 }
 
+async fn add_session(db: &DatabaseConnection, user_id: i64) {
+    crate::entities::session::ActiveModel {
+        id: Set(util::random_string(32)),
+        data: Set(format!("{{\"_auth_user_id\": \"{user_id}\"}}")),
+        expiry_date: Set(util::now() + chrono::Duration::days(1)),
+        user_id: Set(Some(user_id)),
+    }
+    .insert(db)
+    .await
+    .unwrap();
+}
+
+async fn sessions_of(db: &DatabaseConnection, user_id: i64) -> u64 {
+    use crate::entities::session;
+    session::Entity::find().filter(session::Column::UserId.eq(user_id)).count(db).await.unwrap()
+}
+
+#[tokio::test]
+async fn disabling_deleting_or_merging_ends_sessions() {
+    let db = setup().await;
+    let cli = Actor::cli();
+    let [a, b, c, keep] = [
+        add_user(&db, "a", "").await,
+        add_user(&db, "b", "").await,
+        add_user(&db, "c", "").await,
+        add_user(&db, "keep", "").await,
+    ];
+    for u in [&a, &b, &c, &keep] {
+        add_session(&db, u.id).await;
+        add_session(&db, u.id).await;
+    }
+    // Other changes leave sessions alone
+    update_user(&db, &cli, a.id, UserPatch { force_pro: Some(true), ..Default::default() }).await.unwrap();
+    assert_eq!(sessions_of(&db, a.id).await, 2);
+    update_user(&db, &cli, a.id, UserPatch { is_active: Some(false), ..Default::default() }).await.unwrap();
+    assert_eq!(sessions_of(&db, a.id).await, 0);
+    delete_user(&db, &cli, b.id).await.unwrap();
+    assert_eq!(sessions_of(&db, b.id).await, 0);
+    // A dry run changes nothing
+    merge_users(&db, &cli, c.id, keep.id, true).await.unwrap();
+    assert_eq!(sessions_of(&db, c.id).await, 2);
+    merge_users(&db, &cli, c.id, keep.id, false).await.unwrap();
+    assert_eq!(sessions_of(&db, c.id).await, 0);
+    assert_eq!(sessions_of(&db, keep.id).await, 2);
+}
+
 #[tokio::test]
 async fn social_links_and_configs() {
     let db = setup().await;

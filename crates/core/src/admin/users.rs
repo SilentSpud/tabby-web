@@ -318,6 +318,10 @@ pub async fn update_user(db: &DatabaseConnection, actor: &Actor, id: i64, patch:
     } else {
         am.modified_at = Set(util::now());
         let updated = am.update(&txn).await?;
+        // A disabled account is refused at every request anyway; this drops the rows with it
+        if !updated.is_active && u.is_active {
+            crate::users::end_sessions(&txn, id).await?;
+        }
         audit::record(&txn, actor, "user.update", "user", Some(id.to_string()), Value::Object(detail)).await?;
         updated
     };
@@ -357,6 +361,7 @@ pub async fn delete_user(db: &DatabaseConnection, actor: &Actor, id: i64) -> Cor
     let social =
         social_auth::Entity::delete_many().filter(social_auth::Column::UserId.eq(id)).exec(&txn).await?.rows_affected;
     user::Entity::delete_by_id(id).exec(&txn).await?;
+    crate::users::end_sessions(&txn, id).await?;
     audit::record(
         &txn,
         actor,
