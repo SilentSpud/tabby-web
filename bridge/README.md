@@ -45,7 +45,7 @@ interface LoadOptions {
   gateway: { url: string, authToken: string } | null  // the user's custom gateway, or null to choose per socket
   connectionLimit: number | null                      // null: unlimited
   apiBase?: string              // prefix for /api/1/..., default "" (same origin)
-  terminalUrl?: string          // default "/terminal"
+  terminalUrl?: string          // default "/terminal", or "<APP_ORIGIN>/terminal" from the page's meta tag
 }
 
 interface SocketInfo { id: number, host: string, port: number, url: string | null }
@@ -92,6 +92,26 @@ Without an `onLimitReached` callback a connection past the limit is refused. The
    sets `iframe.contentWindow.__connector__` and posts the string `'connector-ready'` to the iframe.
 4. The app boots on the web platform with that connector: config through `loadConfig`/`saveConfig`, connections
    through `createSocket`.
+
+### The terminal on its own origin (`APP_ORIGIN`)
+
+When the server sets `APP_ORIGIN`, the page's `<head>` has `<meta name="tabby-app-origin" content="<origin>">`
+and the bridge loads `<origin>/terminal` instead. It can't hand an object to another origin, so step 3 changes:
+on `request-connector` from the iframe's window **and** from that origin, it posts `'connector-ready'` to that
+origin only, with a `MessagePort`. The page answers the same calls over the port (`src/remote.ts`, the app's side
+in `webapp/src/platform/remote.ts`); the app wraps it in a connector and sets its own `window.__connector__`.
+
+| app → page | page → app |
+| --- | --- |
+| | `{_: 'hello', version}` first, once |
+| `{id, call: 'loadConfig'}` | `{id, result}` or `{id, error}` |
+| `{id, call: 'saveConfig', content}` | `{id}` or `{id, error}` |
+| `{call: 'createSocket', socket}` | `{socket, event: 'connect' \| 'close'}`, `{socket, event: 'data', data}`, `{socket, event: 'error', message}` |
+| `{id, call: 'connect', socket, host, port}` | `{id}` or `{id, error}` |
+| `{call: 'write', socket, data}`, `{call: 'close', socket, error?}` | |
+
+The page drops anything malformed. The app never sees the page, its cookies or the gateway token, and the port
+closes on the next `load`/`unload`.
 
 ### `__connector__` (what Tabby calls)
 

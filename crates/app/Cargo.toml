@@ -62,6 +62,7 @@ hydrate = [
 ]
 ssr = [
     "leptos/ssr",
+    "leptos/nonce",
     "leptos_meta/ssr",
     "leptos_router/ssr",
     "dep:axum",

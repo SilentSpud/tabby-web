@@ -6,14 +6,14 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::Response;
-use http::Method;
+use http::{HeaderValue, Method, header};
 use leptos::config::{Env, LeptosOptions, get_configuration};
 use tabby_app::api::backend::Backend;
-use tabby_app::server::{UiOptions, Viewer};
+use tabby_app::server::{CspNonce, UiOptions, Viewer};
 
 use crate::AppState;
 use crate::auth::Auth;
-use crate::csrf;
+use crate::{csrf, security};
 
 /// What cargo-leptos passes in `LEPTOS_*` when it runs the server; otherwise the release layout.
 pub fn options() -> LeptosOptions {
@@ -49,9 +49,16 @@ async fn viewer(State(state): State<AppState>, mut req: Request, next: Next) -> 
         _ => None,
     };
     req.extensions_mut().insert(Viewer { user_id });
+    let nonce: std::sync::Arc<str> = leptos::nonce::Nonce::new().as_inner().clone();
+    req.extensions_mut().insert(CspNonce(nonce.clone()));
     let page = req.method() == Method::GET && user_id.is_some();
     let headers = page.then(|| req.headers().clone());
     let mut res = next.run(req).await;
+    let html = res.headers().get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+    if html {
+        let csp = HeaderValue::from_str(&security::page_csp(&state.settings, &nonce)).expect("ASCII policy");
+        res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
+    }
     // Logout is still REST and CSRF-checked: the page must leave the cookie it reads the token from
     if let Some(headers) = headers {
         csrf::ensure(&state.settings, &headers, &mut res);

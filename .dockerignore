@@ -1,4 +1,4 @@
-# The image builds from Cargo, bridge/, webapp/, vendor/tabby, public/ and style/ only
+# The image builds from Cargo, bridge/, webapp/, vendor/tabby, public/, style/ and scripts/docker only
 .claude
 .env
 .git

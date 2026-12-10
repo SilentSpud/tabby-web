@@ -120,12 +120,18 @@ export class FakeWindow {
 export class FakeIframe implements IframeLike {
   src = ''
   readonly posted: unknown[] = []
-  readonly contentWindow: Record<string, unknown> & { postMessage: (message: unknown, targetOrigin: string) => void }
+  readonly targets: { origin: string, transfer: unknown[] }[] = []
+  readonly contentWindow: Record<string, unknown> & {
+    postMessage: (message: unknown, targetOrigin: string, transfer?: unknown[]) => void
+  }
 
   constructor () {
-    const posted = this.posted
+    const { posted, targets } = this
     this.contentWindow = {
-      postMessage: (message: unknown) => { posted.push(message) },
+      postMessage: (message: unknown, origin: string, transfer: unknown[] = []) => {
+        posted.push(message)
+        targets.push({ origin, transfer })
+      },
     }
   }
 }
@@ -157,7 +163,7 @@ export class FakeFetch {
   }
 }
 
-export function setup (route: Route = () => ({ status: 404 })): {
+export function setup (route: Route = () => ({ status: 404 }), extraEnv: Partial<BridgeEnv> = {}): {
   bridge: Bridge
   win: FakeWindow
   timers: FakeTimers
@@ -177,6 +183,7 @@ export function setup (route: Route = () => ({ status: 404 })): {
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     readCookie: name => name === 'XSRF-TOKEN' ? 'xsrf-value' : null,
+    ...extraEnv,
   }
   const bridge = new Bridge(env)
   const options = (extra: Partial<LoadOptions> = {}): LoadOptions => ({

@@ -35,7 +35,7 @@ You'll need:
 * For SSH and Telnet: a [`tabby-connection-gateway`](https://github.com/Eugeny/tabby-connection-gateway).
 
 ```bash
-echo "SECRET_KEY=$(openssl rand -hex 32)" > .env
+printf 'SECRET_KEY=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" > .env
 docker compose up -d                                       # build from source
 docker compose -f docker-compose.prebuilt.yml up -d        # or pull the published image
 ```
@@ -59,11 +59,16 @@ Read from the environment, or from `.env` in the working directory.
 | --- | --- | --- |
 | `DATABASE_URL` | required | `mysql://`/`mariadb://`, `postgres://`/`postgresql://`, or `sqlite:///relative.db` / `sqlite:////absolute.db` |
 | `SECRET_KEY` | required unless `DEBUG` | Signs sessions and CSRF tokens. `DJANGO_SECRET_KEY` is still read |
-| `PORT` | `80` | Listening port |
+| `PORT` | `80`; `8080` in the image | Listening port |
 | `DEBUG` | off | `1`, `true`, `yes` or `on` (any case); anything else is off |
 | `FRONTEND_URL`, `BACKEND_URL` | unset | Split deployments: where `/` redirects and logins land, and the hosts a login's `next` may point at |
 | `CORS_EXTRA_URL` | `FRONTEND_URL` | Origin allowed to call `/api/1/` with credentials |
 | `SESSION_COOKIE_DOMAIN` | the CORS host | Session cookie domain in split deployments |
+| `APP_ORIGIN`, `SITE_ORIGIN` | unset | Serve the Tabby app from its own origin, framed only by the site's; [deployment](docs/DEPLOYMENT.md#the-tabby-app-on-its-own-origin) |
+| `HTTP_HEADER_TIMEOUT`, `HTTP_BODY_TIMEOUT` | `30` | Seconds to send a request's headers (also the idle keep-alive limit) and between body chunks; `0` is off |
+| `HSTS_MAX_AGE` | `31536000` | `Strict-Transport-Security` age on HTTPS requests (`X-Forwarded-Proto: https`); `0` sends none |
+| `HSTS_INCLUDE_SUBDOMAINS` | off | Adds `includeSubDomains` |
+| `CSP_GATEWAY_SOURCES` | `ws: wss:` | Where the page may open gateway WebSockets ([CSP](docs/DEPLOYMENT.md#content-security-policy)) |
 | `SOCIAL_AUTH_*` | unset | [Login providers](#authentication-providers) |
 | `CONNECTION_GATEWAY_AUTH_CA`, `_CERTIFICATE`, `_KEY` | unset | PEM files for gateway admin connections; must exist at startup |
 | `CONNECTION_GATEWAY_TLS_INSECURE` | off | Skip gateway certificate and hostname checks (the Django behaviour) |

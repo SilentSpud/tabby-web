@@ -33,13 +33,9 @@ const COMPARED: &[&str] = &[
     "access-control-allow-headers",
     "access-control-max-age",
 ];
-const MUST_BE_ABSENT: &[&str] = &[
-    "location",
-    "content-security-policy",
-    "access-control-allow-origin",
-    "access-control-allow-credentials",
-    "access-control-allow-methods",
-];
+// Django sent no CSP outside the terminal; this server sends one with every response (security.rs)
+const MUST_BE_ABSENT: &[&str] =
+    &["location", "access-control-allow-origin", "access-control-allow-credentials", "access-control-allow-methods"];
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract")

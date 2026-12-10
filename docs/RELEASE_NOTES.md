@@ -38,12 +38,25 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 
 ### Docker image
 
+- **Listens on 8080 and runs as the unprivileged `tabby` user** (uid 1000). Map `9090:8080` instead of `9090:80`
+  and drop `PORT=80`. A SQLite database on a volume is handed to `tabby` at start. See
+  [Upgrading to the non-root image](DEPLOYMENT.md#upgrading-to-the-non-root-image).
+- The compose samples take the MariaDB password from `DB_PASSWORD` in `.env` instead of `123`.
 - Debian slim instead of Alpine; the command is `tabby serve`, which migrates first (`--no-migrate` to skip).
 - Admin commands: `docker compose exec tabby tabby <command>` instead of `/manage.sh <command>`;
   `add_version` is now `add-version`.
 - The image no longer takes `EXTRA_DEPS`: S3 and GCS storage are always built in.
 - It stops on `SIGINT` and shuts down gracefully.
 - amd64 and arm64, as before.
+
+### Security headers and timeouts
+
+- A Content Security Policy on every response: nonce-based for the pages, a separate one for the Tabby app, and
+  `CSP_GATEWAY_SOURCES` for the gateways the page may connect to.
+- `Strict-Transport-Security` on HTTPS requests (`HSTS_MAX_AGE`, `HSTS_INCLUDE_SUBDOMAINS`).
+- Header and body read timeouts against slow clients (`HTTP_HEADER_TIMEOUT`, `HTTP_BODY_TIMEOUT`).
+- `APP_ORIGIN` serves the Tabby app from a hostname of its own, so script in the terminal can't use the site's
+  session ([deployment](DEPLOYMENT.md#the-tabby-app-on-its-own-origin)).
 
 ### Accounts and login
 

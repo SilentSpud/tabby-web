@@ -76,6 +76,50 @@ describe('resolveWebConnector', () => {
         expect(parent.postMessage).toHaveBeenCalledOnce()
     })
 
+    it('talks to a page on another origin through the port it sends', async () => {
+        const listeners: ((e: any) => void)[] = []
+        // The page's end: answers like bridge/src/remote.ts
+        const received: any[] = []
+        const port: any = {
+            onmessage: null,
+            postMessage (message: any) {
+                received.push(message)
+                const reply = (data: any) => queueMicrotask(() => port.onmessage?.({ data }))
+                if (message.call === 'loadConfig') {
+                    reply({ id: message.id, result: 'from the page' })
+                } else if (message.call === 'connect') {
+                    reply({ id: message.id })
+                    reply({ socket: message.socket, event: 'connect' })
+                    reply({ socket: message.socket, event: 'data', data: new Uint8Array([7]) })
+                    reply({ socket: message.socket, event: 'close' })
+                }
+            },
+        }
+        const parent = {
+            postMessage: vi.fn(() => {
+                setTimeout(() => {
+                    listeners.forEach(l => l({ data: 'connector-ready', ports: [port], source: parent }))
+                    port.onmessage?.({ data: { _: 'hello', version: '9.9.9' } })
+                }, 5)
+            }),
+        }
+        const fakeWindow: any = { parent, addEventListener: (_: string, l: any) => listeners.push(l), removeEventListener: vi.fn() }
+        const connector = await resolveWebConnector({ window: fakeWindow })
+        expect(fakeWindow.__connector__).toBe(connector)
+        expect(connector.getAppVersion()).toBe('9.9.9')
+        expect(await connector.loadConfig()).toBe('from the page')
+        const socket = connector.createSocket!()
+        const events: string[] = []
+        socket.connect$.subscribe(() => events.push('connect'))
+        socket.data$.subscribe(d => events.push(`data ${[...d]}`))
+        socket.close$.subscribe(() => events.push('close'))
+        await socket.connect({ host: 'example.com', port: 22 })
+        socket.write(new Uint8Array([1]))
+        await new Promise(r => setTimeout(r, 5))
+        expect(events).toEqual(['connect', 'data 7', 'close'])
+        expect(received.map(m => m.call)).toEqual(['loadConfig', 'createSocket', 'connect', 'write'])
+    })
+
     it('rejects when no connector arrives', async () => {
         await expect(resolveWebConnector({ timeout: 20 })).rejects.toThrow(/connector/)
     })

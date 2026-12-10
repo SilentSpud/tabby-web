@@ -7,6 +7,7 @@ pub mod csrf;
 pub mod error;
 pub mod router;
 pub mod security;
+pub mod serve;
 pub mod session;
 pub mod state;
 pub mod ui;

@@ -11,6 +11,13 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
     let lang = crate::i18n::provide();
     #[cfg(not(feature = "ssr"))]
     let lang = crate::i18n::current();
+    // The bridge loads the terminal from here (bridge/README.md); absent, from this origin
+    #[cfg(feature = "ssr")]
+    let app_origin = use_context::<std::sync::Arc<crate::api::backend::Backend>>()
+        .and_then(|b| b.app_origin().map(str::to_owned))
+        .map(|origin| view! { <meta name="tabby-app-origin" content=origin /> });
+    #[cfg(not(feature = "ssr"))]
+    let app_origin: Option<()> = None;
     view! {
         <!DOCTYPE html>
         <html lang=lang>
@@ -31,6 +38,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <meta name="theme-color" content="#0c131b" />
                 <link rel="preload" href="/fonts/source-sans-3-latin-400-normal.woff2" r#as="font" r#type="font/woff2" crossorigin="" />
                 <link rel="stylesheet" href="/pkg/tabby-web.css" />
+                {app_origin}
                 <script type="module" src="/bridge/bridge.js"></script>
                 <AutoReload options=options.clone() />
                 <HydrationScripts options />

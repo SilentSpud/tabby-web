@@ -1,15 +1,18 @@
 use axum::Router;
-use axum::extract::Request;
-use axum::middleware::{from_fn, from_fn_with_state};
+use axum::extract::{Request, State};
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
 use http::Uri;
+use tower::ServiceExt;
 use tower_http::trace::TraceLayer;
 
 use crate::AppState;
 use crate::{api, auth, security, session, ui, web};
 
-/// Layers run outside in: headers, CORS, session, auth, then the handler; static files skip session and auth.
+/// Layers run outside in: headers, the app origin's own router, CORS, session, auth, then the handler; static
+/// files skip session and auth.
 pub fn build(state: AppState) -> Router {
-    Router::new()
+    let main = Router::new()
         .merge(web::routes())
         .merge(api::routes())
         // The Leptos UI, which answers unknown paths with `web::not_found` itself
@@ -17,13 +20,27 @@ pub fn build(state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), auth::layer))
         .layer(from_fn_with_state(state.clone(), session::layer))
         // Static files: no session or user lookup for each of the Tabby app's dozens of requests
-        .merge(tabby_app::server::assets(&state.leptos))
-        .layer(from_fn_with_state(state.clone(), security::cors))
-        .layer(from_fn(security::headers))
+        .merge(tabby_app::server::assets(&state.leptos));
+    let main = match state.settings.app_origin {
+        None => main.merge(web::terminal_routes(&state)),
+        Some(_) => main,
+    };
+    // The app origin never reaches the session, the API or the UI: only the app's files
+    let app_origin = web::app_origin_fallback(&state).with_state(state.clone());
+    main.layer(from_fn_with_state(state.clone(), security::cors))
+        .layer(from_fn_with_state((state.clone(), app_origin), split_origins))
+        .layer(from_fn_with_state(state.clone(), security::headers))
         .layer(TraceLayer::new_for_http().make_span_with(
             |req: &Request| tracing::debug_span!("request", method = %req.method(), uri = %redacted(req.uri())),
         ))
         .with_state(state)
+}
+
+async fn split_origins(State((state, app)): State<(AppState, Router)>, req: Request, next: Next) -> Response {
+    if security::for_app_origin(&state.settings, req.headers(), req.uri()) {
+        return app.oneshot(req).await.into_response();
+    }
+    next.run(req).await
 }
 
 /// The URI with `?auth_token=` blanked: the desktop app still sends its sync token there (B11).

@@ -25,7 +25,7 @@ const slash = (p: string): string => p.replace(/\\/g, '/')
 
 export interface Server { base: string, stop: () => void }
 
-function env (dir: string, port: number): NodeJS.ProcessEnv {
+function env (dir: string, port: number, extra: Record<string, string>): NodeJS.ProcessEnv {
   return {
     ...process.env,
     // Django form, as in .env; the server adds mode=rwc
@@ -39,14 +39,15 @@ function env (dir: string, port: number): NodeJS.ProcessEnv {
     LEPTOS_ENV: 'PROD',
     RUST_LOG: process.env.RUST_LOG ?? 'warn',
     ...(RUSTFLAGS ? { RUSTFLAGS } : {}),
+    ...extra,
   }
 }
 
-export async function startServer (port = Number(process.env.E2E_PORT ?? 9876)): Promise<Server> {
+export async function startServer (port = Number(process.env.E2E_PORT ?? 9876), extra: Record<string, string> = {}): Promise<Server> {
   if (!existsSync(join(ROOT, 'public/bridge'))) throw new Error('run `bun run build` first')
   if (!VERSION) throw new Error('run `bun run --cwd webapp build` first')
   const dir = mkdtempSync(join(tmpdir(), 'tabby-e2e-'))
-  const vars = env(dir, port)
+  const vars = env(dir, port, extra)
   // Built here so the site and the test binary always come from the same mode
   const site = spawnSync('cargo', ['leptos', 'build', '--split', ...(RELEASE ? ['--release'] : [])], { cwd: ROOT, env: { ...process.env }, stdio: 'inherit' })
   if (site.status !== 0) throw new Error('cargo leptos build failed')

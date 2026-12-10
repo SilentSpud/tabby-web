@@ -1,3 +1,5 @@
+import { connectorFromPort, type PortLike } from './remote'
+
 /** Subscribe-only view of the bridge's `Emitter` (bridge/src/emitter.ts) */
 export interface ConnectorEvents<T> {
     subscribe (fn: (value: T) => void): { unsubscribe (): void }
@@ -55,7 +57,8 @@ export function findWebConnector (win: any = globalThis): WebConnector|null {
  * Gets the connector from the tabby-web page. The app runs in an iframe there:
  * it posts `request-connector` to the parent, which sets
  * `iframe.contentWindow.__connector__` and may answer `connector-ready`.
- * Polls as well, since older pages only set the property.
+ * Polls as well, since older pages only set the property. When the app is on
+ * its own origin, `connector-ready` brings a MessagePort instead (./remote).
  */
 export function resolveWebConnector (options: ResolveConnectorOptions = {}): Promise<WebConnector> {
     const win = options.window ?? window
@@ -81,9 +84,18 @@ export function resolveWebConnector (options: ResolveConnectorOptions = {}): Pro
             }
         }
         const onMessage = (event: MessageEvent) => {
-            if (event.data === 'connector-ready') {
-                check()
+            if (event.data !== 'connector-ready') {
+                return
             }
+            const port = event.ports?.[0]
+            if (port && event.source === win.parent) {
+                void connectorFromPort(port as unknown as PortLike).then(connector => {
+                    (win as any).__connector__ = connector
+                    finish(connector)
+                })
+                return
+            }
+            check()
         }
         win.addEventListener('message', onMessage)
         const poll = setInterval(check, 50)

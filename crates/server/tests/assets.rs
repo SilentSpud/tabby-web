@@ -31,13 +31,14 @@ async fn cache_policy_and_precompressed_files() {
         std::fs::write(site.join(path), body).unwrap();
     }
     let options = LeptosOptions::builder().output_name("tabby-web").site_root(site.display().to_string()).build();
-    let app: Router = tabby_app::server::assets(&options);
+    let csp = http::HeaderValue::from_static("default-src 'self'");
+    let app: Router = tabby_app::server::assets(&options).merge(tabby_app::server::terminal_assets(&options, csp));
 
     let (status, h, body) = get(&app, "/tabby-app/assets/index-abc123.js", Some("gzip, br")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!((h[header::CONTENT_ENCODING].to_str().unwrap(), body.as_slice()), ("br", &b"brotli"[..]));
     assert_eq!(h[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
-    assert_eq!(h[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+    assert_eq!(h[header::CONTENT_SECURITY_POLICY], "default-src 'self'");
     assert_eq!(h[header::CONTENT_TYPE], "text/javascript");
 
     let (_, h, body) = get(&app, "/tabby-app/assets/index-abc123.js", None).await;
@@ -46,7 +47,7 @@ async fn cache_policy_and_precompressed_files() {
 
     let (status, h, _) = get(&app, "/tabby-app/index.html", None).await;
     assert_eq!((status, h[header::CACHE_CONTROL].to_str().unwrap()), (StatusCode::OK, "no-cache"));
-    assert_eq!(h[header::CONTENT_SECURITY_POLICY], "frame-ancestors 'self';");
+    assert_eq!(h[header::CONTENT_SECURITY_POLICY], "default-src 'self'");
 
     let (_, h, body) = get(&app, "/pkg/tabby-web.wasm", Some("gzip")).await;
     assert_eq!((h[header::CONTENT_ENCODING].to_str().unwrap(), body.as_slice()), ("gzip", &b"gzip"[..]));

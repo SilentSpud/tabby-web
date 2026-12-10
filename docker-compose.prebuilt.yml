@@ -7,10 +7,10 @@ services:
         depends_on:
         - db
         ports:
-        - 9090:80
+        - 9090:8080
         environment:
-        - DATABASE_URL=mysql://root:123@db/tabby
-        - PORT=80
+        # Put DB_PASSWORD=$(openssl rand -hex 16) in .env beside this file; the db service below reads it too
+        - DATABASE_URL=mysql://root:${DB_PASSWORD:?set DB_PASSWORD in .env}@db/tabby
         # Required unless DEBUG is on: put SECRET_KEY=$(openssl rand -hex 32) in .env beside this file
         - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
         # 1/true/yes/on; anything else is off
@@ -21,6 +21,19 @@ services:
         # - BACKEND_URL=https://api.tabby.example.com
         # - CORS_EXTRA_URL=https://other-client.example.com
         # - SESSION_COOKIE_DOMAIN=.example.com
+        #
+        # The Tabby app on a hostname of its own, out of reach of the site's session (see docs/DEPLOYMENT.md):
+        # - APP_ORIGIN=https://tabby-terminal.example.net
+        # - SITE_ORIGIN=https://tabby.example.com
+        #
+        # Seconds; 0 turns one off. Header also bounds idle keep-alive connections:
+        # - HTTP_HEADER_TIMEOUT=30
+        # - HTTP_BODY_TIMEOUT=30
+        # Strict-Transport-Security on HTTPS requests (X-Forwarded-Proto: https); 0 sends none:
+        # - HSTS_MAX_AGE=31536000
+        # - HSTS_INCLUDE_SUBDOMAINS=1
+        # WebSocket sources the page may connect to (the connection gateways):
+        # - CSP_GATEWAY_SOURCES=wss://gateway.example.com
         #
         # OAuth Providers - uncomment and configure:
         # - SOCIAL_AUTH_GITHUB_KEY=your_github_client_id
@@ -71,9 +84,7 @@ services:
         restart: always
         environment:
             MARIADB_DATABASE: tabby
-            MARIADB_USER: user
-            MARIADB_PASSWORD: 123
-            MYSQL_ROOT_PASSWORD: 123
+            MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
         volumes:
         - db-data:/var/lib/mysql
 

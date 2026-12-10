@@ -8,11 +8,14 @@ This guide covers deploying Tabby Web in production, and upgrading an instance t
 - [Prerequisites](#prerequisites)
 - [Docker Compose Deployment](#docker-compose-deployment)
 - [Reverse Proxy Configuration](#reverse-proxy-configuration)
+- [Security Headers and Timeouts](#security-headers-and-timeouts)
+- [The Tabby App on Its Own Origin](#the-tabby-app-on-its-own-origin)
 - [OAuth Provider Setup](#oauth-provider-setup)
 - [Administrators](#administrators)
 - [Roles and Connection Limits](#roles-and-connection-limits)
 - [The Tabby App](#the-tabby-app)
 - [Connection Gateway](#connection-gateway)
+- [Upgrading to the Non-Root Image](#upgrading-to-the-non-root-image)
 - [Upgrading from the Django Version](#upgrading-from-the-django-version)
 - [Troubleshooting](#troubleshooting)
 
@@ -24,6 +27,7 @@ cd tabby-web
 
 cat > .env <<EOF
 SECRET_KEY=$(openssl rand -hex 32)
+DB_PASSWORD=$(openssl rand -hex 16)
 SOCIAL_AUTH_GITHUB_KEY=your_github_client_id
 SOCIAL_AUTH_GITHUB_SECRET=your_github_client_secret
 EOF
@@ -84,7 +88,7 @@ services:
     depends_on:
       - db
     ports:
-      - "127.0.0.1:9090:80"      # only the reverse proxy reaches it
+      - "127.0.0.1:9090:8080"    # only the reverse proxy reaches it
     environment:
       - DATABASE_URL=mysql://root:${DB_PASSWORD}@db/tabby
       - SECRET_KEY=${SECRET_KEY}
@@ -111,6 +115,21 @@ waits up to 60 s for the database, so no wait script is needed, and it applies p
 Postgres (`postgres://user:pass@host/db`) and SQLite (`sqlite:////data/tabby.sqlite3` on a volume) work as well as
 MariaDB/MySQL.
 
+The container listens on port 8080 and runs the server as the unprivileged `tabby` user (uid and gid 1000). It
+starts as root only to hand that user a SQLite database left by an older, root-run image (see
+[Upgrading to the non-root image](#upgrading-to-the-non-root-image)), then drops to it; `docker compose exec tabby
+tabby ...` runs as `tabby` too. `/data` is owned by `tabby` and meant for a SQLite volume:
+
+```yaml
+    environment:
+      - DATABASE_URL=sqlite:////data/tabby.sqlite3
+    volumes:
+      - tabby-data:/data
+```
+
+To never run anything as root, start the container with `user: "1000:1000"` (or `--user 1000:1000`, or a
+Kubernetes `runAsUser`); the volume must then already belong to that user.
+
 ### 3. Start and verify
 
 ```bash
@@ -121,7 +140,7 @@ curl http://localhost:9090/api/1/auth/providers
 ```
 
 The log shows the migrations, the roles seeded on first start, any ignored variables, and
-`listening on http://0.0.0.0:80`.
+`listening on http://0.0.0.0:8080`.
 
 ## Reverse Proxy Configuration
 
@@ -171,7 +190,7 @@ http:
     tabby:
       loadBalancer:
         servers:
-          - url: http://tabby:80
+          - url: http://tabby:8080
 ```
 
 Traefik sends the forwarded headers by default.
@@ -194,6 +213,128 @@ itself is always served by the `tabby` binary now. A login's `next` may only poi
 `BACKEND_URL`; anything else falls back to the default.
 
 `https://tabby.sh` can't frame the instance or call its API; `ALLOW_TABBY_SH_EMBED` is ignored with a warning.
+
+## Security Headers and Timeouts
+
+### Content Security Policy
+
+Every response carries a `Content-Security-Policy`. The pages (`/`, `/login`, `/admin`) get a fresh nonce each
+time; the scripts Leptos inlines carry it, everything else loads from the site itself:
+
+```
+default-src 'self'; script-src 'self' 'nonce-<random>' 'wasm-unsafe-eval'; style-src 'self';
+style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:;
+frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+The page opens the WebSockets to the connection gateways, and users can enter their own gateway, so
+`connect-src` allows any `ws:`/`wss:` URL by default. If users only use the gateways you register, list them
+instead: `CSP_GATEWAY_SOURCES="wss://gw1.example.com wss://gw2.example.com"`. With
+[`APP_ORIGIN`](#the-tabby-app-on-its-own-origin), `frame-src` is that origin instead of `'self'`.
+
+The Tabby app in the terminal iframe (`/terminal`, `/tabby-app/`) has its own policy:
+
+```
+default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self';
+object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'
+```
+
+`'wasm-unsafe-eval'` is for the terminal's image (sixel) decoder, `'unsafe-inline'` styles for the app's themes
+and the user's custom CSS, `data:`/`blob:` for icons, fonts, image previews and downloads. The app makes no
+network requests of its own: configs and connections go through the page. A change to the app that needs more
+(a worker, WebAssembly from elsewhere) goes in `terminal_csp` in `crates/server/src/security.rs`, which lists each
+source with its reason. With `APP_ORIGIN`, `frame-ancestors` is `SITE_ORIGIN`.
+
+Other responses (the API, redirects, error pages) get `default-src 'none'; frame-ancestors 'none'; base-uri 'none';
+form-action 'none'`. `X-Frame-Options` stays as before: `DENY`, and `SAMEORIGIN` for the terminal.
+
+### HSTS
+
+Requests that came over HTTPS (`X-Forwarded-Proto: https`, the same signal as the cookies' `Secure` flag) get
+`Strict-Transport-Security: max-age=31536000`. Browsers then refuse plain HTTP to that host for a year, so serve it
+over HTTPS for good before you expose it. `HSTS_MAX_AGE` sets the age in seconds (`0` sends no header),
+`HSTS_INCLUDE_SUBDOMAINS=1` adds `includeSubDomains`. Plain-HTTP requests never get the header.
+
+### Timeouts
+
+Against clients that hold connections open by sending slowly (slowloris):
+
+| Variable | Default | |
+| --- | --- | --- |
+| `HTTP_HEADER_TIMEOUT` | 30 | Seconds a client has to send a request's headers. The clock also runs while a kept-alive connection waits for its next request, so it is the idle keep-alive timeout as well |
+| `HTTP_BODY_TIMEOUT` | 30 | Longest pause, in seconds, between two pieces of a request body |
+
+`0` turns one off. Neither limits how long a response takes or streams, and no long-lived connection goes
+through this server: the terminal's WebSockets go from the browser straight to the gateway. A reverse proxy that
+keeps idle upstream connections should drop them before the server does (nginx `keepalive_timeout` in the
+`upstream` block below 30 s), or it may now and then reuse one the server just closed.
+
+## The Tabby App on Its Own Origin
+
+By default the terminal iframe (`/terminal`) and the Tabby app (`/tabby-app/`) are served from the site's own
+origin. Script that gets into the Tabby app, through a malicious config or plugin or a bug in the terminal, then
+runs with the site's session: it could call the API and the admin zone as the user.
+
+Set `APP_ORIGIN` to serve the app from a second hostname instead:
+
+```env
+APP_ORIGIN=https://tabby-terminal.example.net
+SITE_ORIGIN=https://tabby.example.com
+```
+
+- The site's pages frame `APP_ORIGIN/terminal`, and that origin may only be framed by `SITE_ORIGIN`.
+- The app gets its config and its connections from the page through a `MessagePort`: load and save the config
+  the page chose, and open sockets through the gateways (the page enforces the connection limit, and the gateway
+  token never reaches the app). That is all it can ask for.
+- Requests for `APP_ORIGIN` (by `Host` or `X-Forwarded-Host`) get only `/terminal` and `/tabby-app/`; `/` redirects
+  to `SITE_ORIGIN`, anything else is 404. No session, no API, no server functions, no cookies.
+- The site stops serving `/terminal` and `/tabby-app/` itself.
+
+Requirements:
+
+- A hostname the site's cookies don't reach. A different registrable domain (`example.net` beside
+  `example.com`) is best: it is also cross-site to the browser. A sibling subdomain works too, but not one inside
+  `SESSION_COOKIE_DOMAIN`, and the server refuses to start if it is. Two ports on one hostname don't separate
+  cookies at all; use that for testing only.
+- The proxy sends both hostnames to the same `tabby` server with the `Host` header (or `X-Forwarded-Host`) intact.
+- Both on HTTPS in production, with the same `X-Forwarded-Proto` handling as the site.
+
+Nginx, beside the site's `server` block from [Reverse Proxy Configuration](#reverse-proxy-configuration):
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name tabby-terminal.example.net;
+
+    ssl_certificate /path/to/terminal-cert.pem;
+    ssl_certificate_key /path/to/terminal-key.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:9090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Caddy:
+
+```caddyfile
+tabby.example.com, tabby-terminal.example.net {
+    reverse_proxy localhost:9090
+}
+```
+
+Traefik: add ``Host(`tabby-terminal.example.net`)`` to the router's rule
+(``Host(`tabby.example.com`) || Host(`tabby-terminal.example.net`)``).
+
+Check it: `curl -sI https://tabby-terminal.example.net/terminal` shows
+`frame-ancestors https://tabby.example.com`, `curl -s -o /dev/null -w '%{http_code}'
+https://tabby-terminal.example.net/api/1/user` prints `404`, and the terminal works at `https://tabby.example.com`.
+Unset both variables to go back to one origin.
 
 ## OAuth Provider Setup
 
@@ -356,6 +497,26 @@ gateway and collect tokens.
 All three files must exist when the server starts. A gateway that doesn't answer within 5 s is skipped and the next
 one is tried.
 
+## Upgrading to the Non-Root Image
+
+Images from this release on run the server as the `tabby` user (uid 1000) and listen on **8080** instead of 80.
+
+- **Port.** Point whatever reaches the container at 8080: `ports: - "9090:8080"` in compose, the proxy's upstream
+  (`http://tabby:8080` for Traefik), a Kubernetes Service's `targetPort`. Remove `PORT=80` from the environment;
+  the old compose files set it. If you keep it, the server still binds port 80: `tabby` keeps the one capability
+  that needs.
+- **SQLite on a volume.** Nothing to do. Started as root (the default), the container gives the database file, its
+  `-wal`/`-shm` files and its directory to `tabby` before the server starts, and logs what it changed. A database in
+  `/app` or another image directory isn't moved; put it on a volume such as `/data`. If you start the container
+  with `--user`, `chown -R 1000:1000` the volume first.
+- **Gateway TLS files** (`CONNECTION_GATEWAY_AUTH_*`) that only root can read are copied to a `tabby`-readable
+  place inside the container at start, with a log line; or make them readable by uid 1000.
+- **Compose samples** read the MariaDB root password from `DB_PASSWORD` in `.env` instead of the old `123`. An
+  existing database volume keeps the password it was created with: set `DB_PASSWORD=123` to go on as before, or
+  change it in MariaDB first (`ALTER USER 'root'@'%' IDENTIFIED BY '...'`) and set the new one.
+- `docker compose exec tabby tabby ...` runs the command as `tabby` automatically. `docker compose exec tabby sh`
+  still opens a root shell.
+
 ## Upgrading from the Django Version
 
 The Rust server uses the same database, tables and rows. Plan for a short downtime.
@@ -478,3 +639,7 @@ A certificate or hostname error in the log means the gateway's certificate doesn
 - The image was built without the app (the page says so): `docker compose exec tabby ls /app/site/tabby-app`; rebuild
   after `git submodule update --init`.
 - Mixed content (HTTP/HTTPS) or a proxy that drops the WebSocket upgrade: check the browser console.
+- A gateway the page's policy doesn't allow: the console says `Refused to connect`; add it to
+  `CSP_GATEWAY_SOURCES`.
+- With `APP_ORIGIN`: `Refused to frame` means `SITE_ORIGIN` isn't the site's origin exactly as the browser sees it
+  (scheme, host and port), or the proxy doesn't send the terminal's hostname to the server.
