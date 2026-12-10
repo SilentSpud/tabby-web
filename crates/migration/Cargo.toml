@@ -6,6 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+chrono.workspace = true
 hex.workspace = true
 rand.workspace = true
+# For its `with-chrono` feature, which sea-orm-migration's re-export then has too
+sea-orm.workspace = true
 sea-orm-migration.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

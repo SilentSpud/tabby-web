@@ -6,7 +6,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, TransactionTrait,
 };
 
-use crate::entities::{config, social_auth, user};
+use crate::entities::{config, session, social_auth, user};
 use crate::{CoreError, CoreResult, util};
 
 pub const GATEWAY_MAX: usize = 255;
@@ -18,6 +18,12 @@ pub async fn find_by_sync_token(db: &impl ConnectionTrait, token: &str) -> CoreR
     }
     let found = user::Entity::find().filter(user::Column::ConfigSyncToken.eq(token)).one(db).await?;
     Ok(found.filter(|u| util::secure_eq(&u.config_sync_token, token)))
+}
+
+/// Deletes every browser session of `user_id`; sync tokens are untouched. Returns how many there were.
+pub async fn end_sessions(db: &impl ConnectionTrait, user_id: i64) -> Result<u64, sea_orm::DbErr> {
+    let res = session::Entity::delete_many().filter(session::Column::UserId.eq(user_id)).exec(db).await?;
+    Ok(res.rows_affected)
 }
 
 /// Issues a new sync token; the old one stops working at once.

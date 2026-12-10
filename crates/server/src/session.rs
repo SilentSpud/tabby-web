@@ -20,6 +20,8 @@ use crate::cookies;
 pub const COOKIE: &str = "sessionid";
 /// Two weeks, Django's `SESSION_COOKIE_AGE`.
 pub const AGE: i64 = 1_209_600;
+/// For a session nobody has logged into: what a login start stores needs only to outlive the provider's page.
+pub const PENDING_AGE: i64 = 3600;
 const USER_KEY: &str = "_auth_user_id";
 
 #[derive(Default)]
@@ -62,13 +64,7 @@ impl Session {
     }
 
     pub fn user_id(&self) -> Option<i64> {
-        // Django stores the id as a string
-        let inner = self.lock();
-        match inner.data.get(USER_KEY)? {
-            Value::String(s) => s.parse().ok(),
-            Value::Number(n) => n.as_i64(),
-            _ => None,
-        }
+        user_of(&self.lock().data)
     }
 
     /// Logs `user_id` in. A different user's data is dropped and the key always changes.
@@ -96,6 +92,20 @@ impl Session {
     }
 }
 
+/// Django stores the id as a string.
+fn user_of(data: &Map<String, Value>) -> Option<i64> {
+    match data.get(USER_KEY)? {
+        Value::String(s) => s.parse().ok(),
+        Value::Number(n) => n.as_i64(),
+        _ => None,
+    }
+}
+
+/// Seconds a session with `data` lives: logged in, or only part way through a login.
+fn age_of(data: &Map<String, Value>) -> i64 {
+    if user_of(data).is_some() { AGE } else { PENDING_AGE }
+}
+
 fn new_key() -> String {
     util::random_string(32).to_ascii_lowercase()
 }
@@ -115,7 +125,8 @@ pub async fn store_new<C: ConnectionTrait>(db: &C, data: &Map<String, Value>) ->
     session::Entity::insert(session::ActiveModel {
         id: Set(key.clone()),
         data: Set(Value::Object(data.clone()).to_string()),
-        expiry_date: Set(util::now() + Duration::seconds(AGE)),
+        expiry_date: Set(util::now() + Duration::seconds(age_of(data))),
+        user_id: Set(user_of(data)),
     })
     .exec(db)
     .await?;
@@ -124,6 +135,11 @@ pub async fn store_new<C: ConnectionTrait>(db: &C, data: &Map<String, Value>) ->
 
 async fn delete<C: ConnectionTrait>(db: &C, key: &str) -> Result<(), sea_orm::DbErr> {
     session::Entity::delete_by_id(key.to_owned()).exec(db).await.map(|_| ())
+}
+
+/// Ends every session `user_id` has, wherever they are. Returns how many there were.
+pub async fn delete_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64, sea_orm::DbErr> {
+    tabby_core::users::end_sessions(db, user_id).await
 }
 
 pub async fn delete_expired<C: ConnectionTrait>(db: &C) -> Result<u64, sea_orm::DbErr> {
@@ -171,10 +187,12 @@ pub async fn layer(State(state): State<AppState>, mut req: Request, next: Next) 
     if !modified || res.status().is_server_error() {
         return res;
     }
+    let age = age_of(&data);
     let result = match (&loaded, cycled) {
         (Some(key), false) => session::Entity::update_many()
             .col_expr(session::Column::Data, Expr::value(Value::Object(data.clone()).to_string()))
-            .col_expr(session::Column::ExpiryDate, Expr::value(util::now() + Duration::seconds(AGE)))
+            .col_expr(session::Column::ExpiryDate, Expr::value(util::now() + Duration::seconds(age)))
+            .col_expr(session::Column::UserId, Expr::value(user_of(&data)))
             .filter(session::Column::Id.eq(key.clone()))
             .exec(&state.db)
             .await
@@ -188,6 +206,7 @@ pub async fn layer(State(state): State<AppState>, mut req: Request, next: Next) 
     };
     match result {
         Ok(key) => {
+            // The cookie keeps Django's age either way: the row's expiry is what ends a pending session
             res.headers_mut().append(header::SET_COOKIE, cookies::set(COOKIE, &key, AGE, true, &policy));
         }
         Err(e) => tracing::error!("saving a session failed: {e}"),

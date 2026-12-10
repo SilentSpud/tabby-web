@@ -4881,9 +4881,13 @@ dependencies = [
 name = "tabby-migration"
 version = "1.0.0"
 dependencies = [
+ "chrono",
  "hex",
  "rand 0.9.5",
+ "sea-orm",
  "sea-orm-migration",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

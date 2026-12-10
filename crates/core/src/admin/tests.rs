@@ -617,17 +617,21 @@ async fn probing_a_dead_gateway_is_a_result_and_audited() {
     assert!(matches!(probe_gateway(&db, &Actor::cli(), &tls, g.id + 1).await, Err(CoreError::NotFound)));
 }
 
-/// m0005 rolls back and forward, and the email index holds on the dialect. Safe to repeat on one database.
+/// m0005 and everything after it roll back and forward, and the email index holds on the dialect. Safe to repeat
+/// on one database.
 async fn schema_round_trip(url: &str) {
     use tabby_migration::{Migrator, MigratorTrait, SchemaManager};
     let db = db::connect(url).await.unwrap();
     db::migrate(&db).await.unwrap();
     let has_audit = || async { SchemaManager::new(&db).has_table("tabby_admin_audit").await.unwrap() };
-    assert!(has_audit().await, "{url}");
-    Migrator::down(&db, Some(1)).await.unwrap();
+    let has_session_user = || async { SchemaManager::new(&db).has_column("tabby_session", "user_id").await.unwrap() };
+    assert!(has_audit().await && has_session_user().await, "{url}");
+    let since_m0005 = u32::try_from(Migrator::migrations().len() - 4).unwrap();
+    Migrator::down(&db, Some(since_m0005)).await.unwrap();
     assert!(!has_audit().await, "{url}: m0005 down drops the table");
+    assert!(!has_session_user().await, "{url}: m0006 down drops the column");
     Migrator::up(&db, None).await.unwrap();
-    assert!(has_audit().await, "{url}: and up brings it back");
+    assert!(has_audit().await && has_session_user().await, "{url}: and up brings them back");
 
     let n = util::random_string(8).to_lowercase();
     if let Err(e) = create_email_index(&db, &Actor::cli()).await {
@@ -651,7 +655,57 @@ async fn schema_round_trip_on_sqlite() {
 #[tokio::test]
 async fn schema_round_trip_on_other_dialects() {
     let Ok(urls) = std::env::var("TABBY_TEST_ADMIN_DATABASES") else { return };
+    // One test for both: run side by side, one would see the other's half-migrated database
     for url in urls.split(',').map(str::trim).filter(|u| !u.is_empty()) {
         schema_round_trip(url).await;
+        migrations_backfill(url).await;
     }
+}
+
+/// What the migrations after m0005 do to existing rows. Rolls back to m0005 first, so safe on a used database.
+async fn migrations_backfill(url: &str) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    use tabby_migration::{Migrator, MigratorTrait};
+    let db = db::connect(url).await.unwrap();
+    db::migrate(&db).await.unwrap();
+    let since_m0006 = u32::try_from(Migrator::migrations().len() - 5).unwrap();
+    Migrator::down(&db, Some(since_m0006)).await.unwrap();
+
+    let n = util::random_string(8).to_lowercase();
+    // Whole seconds: MariaDB's TIMESTAMP keeps no fraction
+    let now = chrono::DateTime::from_timestamp(util::now().timestamp(), 0).unwrap();
+    let two_weeks = now + chrono::Duration::days(14);
+    let soon = now + chrono::Duration::minutes(10);
+    for (id, data, expiry) in [
+        (format!("bf-{n}-user"), r#"{"_auth_user_id": "42"}"#, two_weeks),
+        (format!("bf-{n}-pending"), r#"{"oauth:github": {"state": "x"}}"#, two_weeks),
+        (format!("bf-{n}-soon"), "{}", soon),
+    ] {
+        let insert = Query::insert()
+            .into_table(Alias::new("tabby_session"))
+            .columns([Alias::new("id"), Alias::new("data"), Alias::new("expiry_date")])
+            .values_panic([id.into(), data.into(), expiry.into()])
+            .to_owned();
+        db.execute(&insert).await.unwrap();
+    }
+    Migrator::up(&db, None).await.unwrap();
+
+    use crate::entities::session;
+    let row = |id: String| {
+        let db = db.clone();
+        async move { session::Entity::find_by_id(id).one(&db).await.unwrap().unwrap() }
+    };
+    let user = row(format!("bf-{n}-user")).await;
+    assert_eq!((user.user_id, user.expiry_date), (Some(42), two_weeks), "{url}");
+    let pending = row(format!("bf-{n}-pending")).await;
+    assert_eq!(pending.user_id, None, "{url}");
+    assert!(pending.expiry_date <= util::now() + chrono::Duration::hours(1), "{url}: {}", pending.expiry_date);
+    assert_eq!(row(format!("bf-{n}-soon")).await.expiry_date, soon, "{url}");
+    session::Entity::delete_many().filter(session::Column::Id.starts_with(format!("bf-{n}-"))).exec(&db).await.unwrap();
+}
+
+#[tokio::test]
+async fn migrations_backfill_on_sqlite() {
+    migrations_backfill("sqlite::memory:").await;
 }

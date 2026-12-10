@@ -605,6 +605,44 @@ async fn state_checks() {
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 }
 
+fn session_row(e: &Env, jar: &Jar) -> impl std::future::Future<Output = tabby_core::entities::session::Model> {
+    let key = jar["sessionid"].clone();
+    let db = e.db.clone();
+    async move { tabby_core::entities::session::Entity::find_by_id(key).one(&db).await.unwrap().unwrap() }
+}
+
+#[tokio::test]
+async fn pending_sessions_expire_within_an_hour() {
+    let e = env().await;
+    let mut jar = Jar::new();
+    let q = e.start("github", None, &mut jar).await;
+    let pending = session_row(&e, &jar).await;
+    let left = pending.expiry_date - util::now();
+    assert!(left <= chrono::Duration::hours(1) && left > chrono::Duration::minutes(59), "{left}");
+    assert_eq!(pending.user_id, None);
+
+    // Logging in moves it to a new key with the full two weeks and the user on the row
+    assert_eq!(e.callback("github", "dave", &q["state"], &mut jar).await.status(), StatusCode::FOUND);
+    let row = session_row(&e, &jar).await;
+    assert_ne!(row.id, pending.id);
+    assert!(row.expiry_date - util::now() > chrono::Duration::days(13));
+    assert_eq!(row.user_id, e.session_user(&jar).await);
+    // Starting another login (connecting an account) while logged in keeps the full age
+    e.start("gitlab", None, &mut jar).await;
+    assert!(session_row(&e, &jar).await.expiry_date - util::now() > chrono::Duration::days(13));
+
+    // The cleanup takes expired pending rows and nothing else
+    let mut other = Jar::new();
+    e.start("github", None, &mut other).await;
+    let stale = session_row(&e, &other).await;
+    let mut am: tabby_core::entities::session::ActiveModel = stale.clone().into();
+    am.expiry_date = Set(util::now() - chrono::Duration::seconds(1));
+    am.update(&e.db).await.unwrap();
+    assert_eq!(tabby_server::session::delete_expired(&e.db).await.unwrap(), 1);
+    assert!(tabby_core::entities::session::Entity::find_by_id(stale.id).one(&e.db).await.unwrap().is_none());
+    assert!(e.session_user(&jar).await.is_some());
+}
+
 #[tokio::test]
 async fn cookies_are_secure_behind_an_https_proxy() {
     let e = env().await;
