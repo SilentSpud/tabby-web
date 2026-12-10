@@ -23,7 +23,7 @@ async fn b5_sync_token_read_only_and_unique() {
     body["config_sync_token"] = json!(ALICE);
     let (status, _, res) = call(&env.app, "PUT", "/api/1/user", Some(BOB), Some(body)).await;
     assert_eq!(status, 200);
-    assert_eq!(json(&res)["config_sync_token"], BOB);
+    assert_eq!(json(&res)["config_sync_token"], "", "stored hashed, so never shown");
 
     let (status, _, res) = call(&env.app, "GET", "/api/1/user", Some(ALICE), None).await;
     assert_eq!((status, json(&res)["username"].clone()), (StatusCode::OK, json!("alice")));
@@ -44,7 +44,8 @@ async fn b5_sync_token_read_only_and_unique() {
         date_joined: Set(now),
         created_at: Set(now),
         modified_at: Set(now),
-        config_sync_token: Set(ALICE.into()),
+        // Alice's row was hashed at her first request above
+        config_sync_token: Set(util::hash_sync_token(ALICE)),
         force_pro: Set(false),
         ..Default::default()
     };
@@ -52,10 +53,30 @@ async fn b5_sync_token_read_only_and_unique() {
 
     // Regenerating replaces the token at once
     let alice = user::Entity::find_by_id(1).one(&env.db).await.unwrap().unwrap();
-    let alice = tabby_core::users::regenerate_sync_token(&env.db, alice).await.unwrap();
-    assert_ne!(alice.config_sync_token, ALICE);
+    let (alice, token) = tabby_core::users::regenerate_sync_token(&env.db, alice).await.unwrap();
+    assert_ne!(token, ALICE);
+    assert_eq!(alice.config_sync_token, util::hash_sync_token(&token));
     assert_eq!(call(&env.app, "GET", "/api/1/user", Some(ALICE), None).await.0, 403);
-    assert_eq!(call(&env.app, "GET", "/api/1/user", Some(&alice.config_sync_token), None).await.0, 200);
+    assert_eq!(call(&env.app, "GET", "/api/1/user", Some(&token), None).await.0, 200);
+    // The stored hash is no credential
+    assert_eq!(call(&env.app, "GET", "/api/1/user", Some(&alice.config_sync_token), None).await.0, 403);
+}
+
+#[tokio::test]
+async fn sync_tokens_are_hashed_at_rest() {
+    let env = env().await;
+    // Seeded as Django stored them: plaintext. The first use hashes the row and keeps working
+    let bob = user::Entity::find_by_id(2).one(&env.db).await.unwrap().unwrap();
+    assert_eq!(bob.config_sync_token, BOB);
+    assert_eq!(call(&env.app, "GET", "/api/1/user", Some(BOB), None).await.0, 200);
+    let bob = user::Entity::find_by_id(2).one(&env.db).await.unwrap().unwrap();
+    assert_eq!(bob.config_sync_token, util::hash_sync_token(BOB));
+    assert_eq!(call(&env.app, "GET", &format!("/api/1/configs?auth_token={BOB}"), None, None).await.0, 200);
+    // Neither the hash nor its hex digest alone gets in
+    let digest = bob.config_sync_token.trim_start_matches(util::SYNC_TOKEN_HASH_PREFIX).to_owned();
+    for wrong in [bob.config_sync_token.as_str(), digest.as_str()] {
+        assert_eq!(call(&env.app, "GET", "/api/1/user", Some(wrong), None).await.0, 403, "{wrong}");
+    }
 }
 
 #[tokio::test]

@@ -500,8 +500,9 @@ fn print_merge(r: &admin::MergeReport) {
     if !lost.is_empty() {
         println!("     not carried over from the loser: {}", lost.join(", "));
     }
-    // Dead once the loser is gone, so safe to show: its owner's desktop app needs the survivor's token instead
-    println!("     desktop apps syncing with token {} must switch to the survivor's", r.loser_sync_token);
+    println!(
+        "     the loser's desktop apps stop syncing: they need the survivor's sync token (shown only when generated)"
+    );
 }
 
 async fn gateway(

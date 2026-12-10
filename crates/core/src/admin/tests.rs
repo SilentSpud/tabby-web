@@ -167,7 +167,8 @@ async fn secrets_stay_out_of_the_audit_log() {
     let token = regenerate_token(&db, &Actor::cli(), u.id).await.unwrap();
     assert_ne!(token, u.config_sync_token);
     let stored = user::Entity::find_by_id(u.id).one(&db).await.unwrap().unwrap();
-    assert_eq!(stored.config_sync_token, token);
+    assert_eq!(stored.config_sync_token, util::hash_sync_token(&token), "only the hash is stored");
+    assert_eq!(crate::users::find_by_sync_token(&db, &token).await.unwrap().map(|u| u.id), Some(u.id));
     assert_eq!(stored.custom_connection_gateway_token.as_deref(), Some("tok-123"));
 
     // Explicit null clears, a missing field leaves alone
@@ -363,7 +364,6 @@ async fn merge_moves_everything_to_the_survivor() {
     assert!(audit_rows(&db).await.is_empty());
 
     let report = merge_users(&db, &Actor::cli(), loser.id, survivor.id, false).await.unwrap();
-    assert_eq!(report.loser_sync_token, loser.config_sync_token);
     assert!(report.loser.is_staff, "the report shows the loser's flags");
     assert_eq!(report.configs_moved[0].id, lc1.id);
     assert_eq!(report.configs_moved[0].renamed_to.as_deref(), Some("Default (old)"));
@@ -708,7 +708,7 @@ async fn schema_round_trip_on_other_dialects() {
     }
 }
 
-/// What the migrations after m0005 do to existing rows. Rolls back to m0005 first, so safe on a used database.
+/// What the migrations after m0005 do to existing rows (sessions, sync tokens). Rolls back to m0005 first, so safe on a used database.
 async fn migrations_backfill(url: &str) {
     use sea_orm::ConnectionTrait;
     use sea_orm::sea_query::{Alias, Query};
@@ -735,7 +735,20 @@ async fn migrations_backfill(url: &str) {
             .to_owned();
         db.execute(&insert).await.unwrap();
     }
+    // A plaintext token, as Django wrote them, and one already hashed
+    let plain = add_user(&db, &format!("bf-plain-{n}"), "").await;
+    let token = plain.config_sync_token.clone();
+    let hashed = add_user(&db, &format!("bf-hashed-{n}"), "").await;
+    let kept = format!("kept-{n}");
+    let hashed = set_user(&db, &hashed, |am| am.config_sync_token = Set(util::hash_sync_token(&kept))).await;
     Migrator::up(&db, None).await.unwrap();
+    let reload = |id: i64| {
+        let db = db.clone();
+        async move { user::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().config_sync_token }
+    };
+    assert_eq!(reload(plain.id).await, util::hash_sync_token(&token), "{url}");
+    assert_eq!(reload(hashed.id).await, util::hash_sync_token(&kept), "{url}: hashed once only");
+    assert_eq!(crate::users::find_by_sync_token(&db, &token).await.unwrap().map(|u| u.id), Some(plain.id), "{url}");
 
     use crate::entities::session;
     let row = |id: String| {

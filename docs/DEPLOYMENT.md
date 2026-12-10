@@ -394,7 +394,10 @@ The Rust server uses the same database, tables and rows. Plan for a short downti
 
 - **Everyone is logged out once.** Django sessions can't be read by the new server. Sync tokens are not affected,
   so desktop apps keep syncing.
-- Sync tokens can no longer be edited, only regenerated.
+- Sync tokens can no longer be edited, only regenerated. They are stored hashed, so Settings can't show the current
+  one: a new token is shown once, when it's generated.
+- Anonymous visitors can't connect over SSH or Telnet through the shared gateways until they log in (see
+  [Gateway access and limits](#gateway-access-and-limits)).
 - See the [release notes](RELEASE_NOTES.md) for the full list.
 
 ### Before the upgrade
@@ -458,9 +461,12 @@ no Django table, apart from regenerating sync tokens that collide (rare).
 
 ### Rollback
 
-The new migrations only add tables and indexes, so the previous Django image runs on the same database for one
+The new migrations add tables, columns and indexes, so the previous Django image runs on the same database for one
 release. Stop the new container and start the old image; everyone is logged out once more. Changes made in between
-(new users, configs, merges) are kept, but roles, sessions and the audit log are invisible to Django. Drop the
+(new users, configs, merges) are kept, but roles, sessions and the audit log are invisible to Django. Sync tokens
+are the exception: they are stored hashed now (m0007), which can't be undone, so after a rollback **every desktop
+app stops syncing** until its user copies the token Django shows in Settings (Django shows the stored value, and
+accepts it as the token). Moving forward again keeps such tokens working; each is hashed at its first use. Drop the
 email index before rolling back if a Django login could create a user whose email differs from another only in
 case.
 

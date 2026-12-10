@@ -335,7 +335,7 @@ pub async fn regenerate_token(db: &DatabaseConnection, actor: &Actor, id: i64) -
     let txn = db.begin().await?;
     let u = load(&txn, id).await?;
     guard_target(actor, &u)?;
-    let token = crate::users::regenerate_sync_token(&txn, u).await?.config_sync_token;
+    let (_, token) = crate::users::regenerate_sync_token(&txn, u).await?;
     audit::record(&txn, actor, "user.regenerate_token", "user", Some(id.to_string()), json!({})).await?;
     txn.commit().await?;
     Ok(token)

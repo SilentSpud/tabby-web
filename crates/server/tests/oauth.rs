@@ -666,8 +666,7 @@ async fn logout_everywhere_ends_every_session() {
     // CSRF applies, and a sync token can't do it
     assert_eq!(post(&laptop, false).await.unwrap().status(), StatusCode::FORBIDDEN);
     let u = user::Entity::find_by_id(dave).one(&e.db).await.unwrap().unwrap();
-    let u = tabby_core::users::regenerate_sync_token(&e.db, u).await.unwrap();
-    let token = u.config_sync_token.clone();
+    let (u, token) = tabby_core::users::regenerate_sync_token(&e.db, u).await.unwrap();
     let res = e
         .app
         .clone()
@@ -732,7 +731,7 @@ async fn new_user_username_rules() {
     let u = user::Entity::find_by_id(e.session_user(&jar).await.unwrap()).one(&e.db).await.unwrap().unwrap();
     assert!(u.username.starts_with("dave") && u.username.len() == 4 + 16, "{}", u.username);
     assert_eq!((u.first_name.as_str(), u.last_name.as_str()), ("Dave", "Example"));
-    assert_eq!(u.config_sync_token.len(), 128);
+    assert!(u.config_sync_token.starts_with(util::SYNC_TOKEN_HASH_PREFIX), "new accounts store a hash");
     assert!(u.password.starts_with('!') && u.last_login.is_some());
 
     // Azure's username is the full name, cleaned

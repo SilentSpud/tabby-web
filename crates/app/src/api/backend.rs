@@ -109,7 +109,6 @@ impl Backend {
             active_config: u.active_config_id,
             custom_connection_gateway: u.custom_connection_gateway,
             custom_connection_gateway_token: u.custom_connection_gateway_token,
-            config_sync_token: u.config_sync_token,
             is_pro: s.is_pro,
             is_sponsor: s.is_sponsor,
             github_username: s.github_username,
@@ -229,7 +228,7 @@ impl Backend {
 
     pub async fn regenerate_token(&self, viewer: &Viewer) -> BResult<String> {
         let u = self.logged_in(viewer).await?;
-        Ok(users::regenerate_sync_token(&self.db, u).await?.config_sync_token)
+        Ok(users::regenerate_sync_token(&self.db, u).await?.1)
     }
 
     /// Removes one of the viewer's own logins; never the last (B15).
@@ -483,7 +482,6 @@ impl Backend {
             survivor_id: r.survivor.id,
             moved_configs: r.configs_moved.len() as u32,
             moved_social: r.social_links_moved.len() as u32,
-            loser_token: r.loser_sync_token,
         })
     }
 

@@ -32,6 +32,11 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
   requests a minute, and no more tokens per minute than the user's connection limit. Open connections are still
   only counted in the page; the gateway protocol gives the server no way to see them
   ([details](DEPLOYMENT.md#gateway-access-and-limits)).
+- **Sync tokens are stored hashed.** `app_user.config_sync_token` holds `sha256:<hex>` of the token (m0007 hashes
+  the existing ones, which keep working). Settings and the admin zone show a token only once, when it's
+  generated, and `GET /api/1/user` returns `config_sync_token` as an empty string. A rollback to Django leaves
+  desktop apps unable to sync until users copy the value Django shows (see
+  [Rollback](DEPLOYMENT.md#rollback)).
 - **Connection limits are roles.** They're seeded on first start from `GITHUB_ELIGIBLE_SPONSORSHIPS` and
   `GITHUB_SPONSORS_MIN_PAYMENT`, which are ignored afterwards; `force_pro` users get the "Unlimited" role. Manage
   roles in the admin zone or with `tabby role`.
@@ -119,5 +124,5 @@ gateways, Tabby versions, and the audit log. It accepts a browser session only, 
 
 ### Rollback
 
-The new migrations only add tables and indexes, so the previous Django image still runs on the same database for
-one release. See [Rollback](DEPLOYMENT.md#rollback).
+The new migrations add tables, columns and indexes, and hash sync tokens in place, so the previous Django image
+still runs on the same database for one release, with desktop apps needing their token copied again. See [Rollback](DEPLOYMENT.md#rollback).

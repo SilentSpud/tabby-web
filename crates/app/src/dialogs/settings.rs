@@ -26,7 +26,8 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
     let gateway_on = RwSignal::new(user.custom_connection_gateway.as_deref().is_some_and(|g| !g.is_empty()));
     let address = RwSignal::new(user.custom_connection_gateway.clone().unwrap_or_default());
     let token = RwSignal::new(user.custom_connection_gateway_token.clone().unwrap_or_default());
-    let sync_token = RwSignal::new(user.config_sync_token.clone());
+    // Only the hash is stored, so a token is shown just once, right after it's generated
+    let sync_token = RwSignal::new(None::<String>);
     let has_github = move || ctx.links.with(|l| l.iter().any(|l| l.provider == "github"));
     let error = RwSignal::new(None::<String>);
     let confirm_regen = RwSignal::new(false);
@@ -36,12 +37,7 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
         spawn_local(async move {
             match api::regenerate_token().await {
                 Ok(t) => {
-                    sync_token.set(t.clone());
-                    ctx.user.update(|u| {
-                        if let Some(u) = u {
-                            u.config_sync_token = t;
-                        }
-                    });
+                    sync_token.set(Some(t));
                     confirm_regen.set(false);
                 }
                 Err(e) => error.set(Some(api::error_text(&e))),
@@ -92,18 +88,32 @@ fn SettingsBody(open: RwSignal<bool>) -> impl IntoView {
             </section>
             <section class="mb-3 mt-4">
                 <h5>{tr!("settings.sync")}</h5>
-                <div class="row">
-                    <div class="field grow">
-                        <input class="input mono" id="dlg-sync-token" type="text" readonly prop:value=move || sync_token.get() />
-                        <label for="dlg-sync-token">{tr!("settings.sync_token")}</label>
+                <Show
+                    when=move || sync_token.with(Option::is_some)
+                    fallback=move || view! {
+                        <div class="row">
+                            <small class="text-muted grow">{tr!("settings.sync_hidden")}</small>
+                            <button class="btn btn-dark" title=tr!("settings.regenerate") on:click=move |_| confirm_regen.set(true)>
+                                <Fa i=Icon::Rotate />
+                                <span>{tr!("settings.regenerate")}</span>
+                            </button>
+                        </div>
+                    }
+                >
+                    <div class="row">
+                        <div class="field grow">
+                            <input class="input mono" id="dlg-sync-token" type="text" readonly prop:value=move || sync_token.get().unwrap_or_default() />
+                            <label for="dlg-sync-token">{tr!("settings.sync_token")}</label>
+                        </div>
+                        <button class="btn btn-dark" title=tr!("settings.copy") on:click=move |_| browser::copy_to_clipboard(sync_token.get_untracked().unwrap_or_default())>
+                            <Fa i=Icon::Copy />
+                        </button>
                     </div>
-                    <button class="btn btn-dark" title=tr!("settings.copy") on:click=move |_| browser::copy_to_clipboard(sync_token.get_untracked())>
-                        <Fa i=Icon::Copy />
-                    </button>
-                    <button class="btn btn-dark" title=tr!("settings.regenerate") on:click=move |_| confirm_regen.set(true)>
-                        <Fa i=Icon::Rotate />
-                    </button>
-                </div>
+                    <div class="alert alert-warning dlg-confirm">
+                        <Fa i=Icon::Warning />
+                        <div class="grow">{tr!("settings.sync_once")}</div>
+                    </div>
+                </Show>
                 <Show when=move || confirm_regen.get()>
                     <div class="alert alert-warning dlg-confirm">
                         <div class="grow">{tr!("settings.regenerate_warning")}</div>
