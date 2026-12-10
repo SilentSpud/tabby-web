@@ -18,15 +18,6 @@ COPY vendor/tabby/ vendor/tabby/
 RUN find vendor/tabby -type f ! -name package.json ! -name bun.lock ! -path 'vendor/tabby/patches/*' -delete \
     && find vendor/tabby -type d -empty -delete
 
-# The Tabby app, from the vendor/tabby submodule (`git submodule update --init` before building the image)
-FROM --platform=$BUILDPLATFORM oven/bun:1 AS webapp
-WORKDIR /src
-COPY --from=webapp-manifests /src/vendor/tabby/ vendor/tabby/
-RUN cd vendor/tabby && bun install --frozen-lockfile
-COPY vendor/tabby/ vendor/tabby/
-COPY webapp/ webapp/
-RUN cd webapp && bun run build && test -f ../public/tabby-app/version.json
-
 # ----
 
 FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-slim-${DEBIAN_RELEASE} AS chef
@@ -47,6 +38,30 @@ RUN arch="$(uname -m)" \
 # leptos_config reads it at compile time
 ENV LEPTOS_OUTPUT_NAME=tabby-web
 WORKDIR /src
+
+# The app's SSH client: vendor/tabby's crates/tabby-ssh-web for wasm32 (what webapp/scripts/ssh-wasm.mjs does).
+# ring compiles C for wasm32 with clang; wasm-bindgen-cli must match the crate's wasm-bindgen.
+FROM chef AS ssh-wasm
+ARG WASM_BINDGEN_VERSION=0.2.130
+RUN apt-get update && apt-get install -y --no-install-recommends clang && rm -rf /var/lib/apt/lists/* \
+    && cargo binstall --no-confirm --locked "wasm-bindgen-cli@${WASM_BINDGEN_VERSION}"
+COPY vendor/tabby/crates/ vendor/tabby/crates/
+RUN cargo build --release --locked --target wasm32-unknown-unknown --manifest-path vendor/tabby/crates/tabby-ssh-web/Cargo.toml \
+    && wasm-bindgen --target web --out-dir /ssh-wasm --out-name tabby_ssh_web \
+        vendor/tabby/crates/tabby-ssh-web/target/wasm32-unknown-unknown/release/tabby_ssh_web.wasm \
+    && wasm-opt -Os --strip-debug --strip-producers /ssh-wasm/tabby_ssh_web_bg.wasm -o /ssh-wasm/tabby_ssh_web_bg.wasm
+
+# The Tabby app, from the vendor/tabby submodule (`git submodule update --init` before building the image)
+FROM --platform=$BUILDPLATFORM oven/bun:1 AS webapp
+WORKDIR /src
+COPY --from=webapp-manifests /src/vendor/tabby/ vendor/tabby/
+RUN cd vendor/tabby && bun install --frozen-lockfile
+COPY vendor/tabby/ vendor/tabby/
+COPY webapp/ webapp/
+COPY --from=ssh-wasm /ssh-wasm /ssh-wasm
+RUN cd webapp && TABBY_SSH_WASM=/ssh-wasm bun run build && test -f ../public/tabby-app/version.json
+
+# ----
 
 FROM chef AS planner
 COPY Cargo.toml Cargo.lock ./

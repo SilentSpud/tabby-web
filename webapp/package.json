@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "setup": "bun scripts/setup.mjs",
-    "build": "bun scripts/setup.mjs && bun scripts/run.mjs vite build",
-    "dev": "bun scripts/setup.mjs && bun scripts/run.mjs vite build --watch --mode development",
+    "build": "bun scripts/setup.mjs && bun scripts/ssh-wasm.mjs && bun scripts/run.mjs vite build",
+    "dev": "bun scripts/setup.mjs && bun scripts/ssh-wasm.mjs --dev && bun scripts/run.mjs vite build --watch --mode development",
     "typecheck": "bun scripts/setup.mjs && bun scripts/run.mjs tsc -p tsconfig.json --noEmit",
-    "test": "bun scripts/setup.mjs && bun scripts/run.mjs vitest run"
+    "test": "bun scripts/setup.mjs && bun scripts/run.mjs vitest run",
+    "ssh-wasm": "bun scripts/ssh-wasm.mjs"
   }
 }

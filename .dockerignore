@@ -21,4 +21,9 @@ vendor/tabby/target
 vendor/tabby/.git
 vendor/tabby/frontend/dist
 vendor/tabby/src-tauri
-vendor/tabby/crates
+# Of the Rust crates only the SSH client, built for the browser (and the desktop sources it compiles)
+vendor/tabby/crates/*
+!vendor/tabby/crates/tabby-ssh
+!vendor/tabby/crates/tabby-ssh-web
+vendor/tabby/crates/tabby-ssh-web/target
+webapp/ssh-wasm

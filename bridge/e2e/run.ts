@@ -4,7 +4,9 @@
 //   cd bridge && bun run build && bun run test:e2e    (E2E_RELEASE=1 for a release site; it runs cargo leptos build)
 import { chromium } from 'playwright'
 import type { Browser, Frame, Page } from 'playwright'
+import { existsSync } from 'node:fs'
 import { ALICE_TOKEN, VERSION, login, startServer } from './server'
+import { SSHD, startGateway, startSshd } from './ssh'
 
 const failures: string[] = []
 function check (ok: boolean, what: string): void {
@@ -12,8 +14,10 @@ function check (ok: boolean, what: string): void {
   if (!ok) failures.push(what)
 }
 
-async function newPage (browser: Browser, errors: string[]): Promise<Page> {
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
+async function newPage (browser: Browser, errors: string[], init?: () => void): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  if (init) await context.addInitScript(init)
+  const page = await context.newPage()
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('pageerror', e => { errors.push(e.message); if (process.env.E2E_STACKS) console.log('PAGEERROR', e.stack) })
   // Failed requests explain most hangs, e.g. a missing /pkg or /bridge asset
@@ -42,6 +46,77 @@ async function terminal (page: Page): Promise<Frame> {
     await page.waitForTimeout(100)
   }
   throw new Error('the terminal iframe never got its connector')
+}
+
+// Init script: keeps the Tabby app's root injector in `window.__e2eInjector` (the web platform hands it to the
+// connector's optional `onAppStarted` once the app has booted)
+function captureInjector (): void {
+  let connector: any
+  Object.defineProperty(window, '__connector__', {
+    configurable: true,
+    get: () => connector,
+    set: value => {
+      connector = value
+      value.onAppStarted = (injector: unknown) => { (window as any).__e2eInjector = injector }
+    },
+  })
+}
+
+async function bootedApp (page: Page): Promise<Frame> {
+  for (let i = 0; i < 600; i++) {
+    const frame = page.frames().find(f => f.url().includes('/terminal'))
+    if (frame && await frame.evaluate(() => !!(window as any).__e2eInjector).catch(() => false)) return frame
+    await page.waitForTimeout(100)
+  }
+  throw new Error('the Tabby app never booted')
+}
+
+// Opens the SSH profile, answers the host key prompt if `acceptHostKey`, runs a command in the shell and returns
+// whether its output came back, plus whether a host key prompt was shown
+const VAULT_PASSPHRASE = 'e2e vault passphrase'
+
+// The vault asks for its passphrase in a modal whenever it isn't remembered
+async function unlockVault (frame: Frame): Promise<void> {
+  const input = frame.locator('input[placeholder="Master passphrase"]')
+  if (await input.isVisible().catch(() => false)) {
+    await input.fill(VAULT_PASSPHRASE)
+    await input.press('Enter')
+  }
+}
+
+async function sshRoundTrip (frame: Frame, profile: object, acceptHostKey: boolean): Promise<{ output: boolean, prompted: boolean }> {
+  await frame.evaluate(async p => {
+    const w = window as any
+    const core = w.__tabbyShared__['tabby-core']
+    w.__e2eOut = ''
+    w.__e2eTab = await w.__e2eInjector.get(core.ProfilesService).openNewTabForProfile(p)
+  }, profile)
+  let prompted = false
+  const accept = frame.getByText('Accept and remember key')
+  const ready = async (): Promise<boolean> => await frame.evaluate(() => {
+    const w = window as any
+    const tabs = [w.__e2eTab, ...(w.__e2eTab?.getAllTabs?.() ?? [])]
+    const tab = tabs.find(t => t?.session?.open)
+    if (tab && !w.__e2eSubscribed?.has(tab.session)) {
+      w.__e2eSubscribed ??= new WeakSet()
+      w.__e2eSubscribed.add(tab.session)
+      tab.session.output$.subscribe((d: string) => { w.__e2eOut += d })
+      tab.sendInput('echo marker-$((6*7))\r')
+    }
+    return !!tab
+  })
+  for (const end = Date.now() + 30_000; Date.now() < end;) {
+    await unlockVault(frame)
+    if (acceptHostKey && !prompted && await accept.isVisible().catch(() => false)) {
+      prompted = true
+      await accept.click()
+    }
+    if (await ready()) break
+    await frame.page().waitForTimeout(200)
+  }
+  prompted ||= await accept.isVisible().catch(() => false)
+  const output = await until(async () => await frame.evaluate(() => ((window as any).__e2eOut as string).includes('marker-42')), 15_000)
+  return { output, prompted }
 }
 
 async function openDialog (page: Page, title: string): Promise<void> {
@@ -138,6 +213,59 @@ async function main (): Promise<void> {
     check((await api(alice, `/api/1/user`)).username === 'alice', 'admin session still works')
     const after = await dave.goto(`${base}/`)
     check(after?.ok() === true && await dave.getByTitle('Log in').count() === 1, 'the deactivated user is logged out')
+
+    // SSH end to end: the WebAssembly client in the app, through a connection gateway, to a real OpenSSH server
+    if (!existsSync(SSHD)) {
+      console.log(`skip SSH: ${SSHD} not found`)
+    } else {
+      const sshd = await startSshd()
+      const gateway = startGateway('e2e-gateway-token')
+      try {
+        const erin = await newPage(browser, errors, captureInjector)
+        await login(erin, base, 'erin')
+        await terminal(erin)
+        await openDialog(erin, 'Settings')
+        await erin.getByText('Use a custom connection gateway').click()
+        await erin.locator('#dlg-gw-addr').fill(gateway.url)
+        await erin.locator('#dlg-gw-token').fill('e2e-gateway-token')
+        await erin.getByRole('button', { name: 'Apply' }).click()
+        await erin.locator('dialog[open]').waitFor({ state: 'detached' }).catch(() => {})
+        await erin.reload()
+        const app = await bootedApp(erin)
+        // The private key comes from the vault, as a user would add it in the profile editor
+        await app.evaluate(async ({ key, passphrase }) => {
+          const w = window as any
+          const core = w.__tabbyShared__['tabby-core']
+          const vault = w.__e2eInjector.get(core.VaultService)
+          await vault.setEnabled(true, passphrase)
+          // Asks for the passphrase (unlockVault below)
+          void vault.addSecret({ type: 'file', key: { id: 'e2e-key', description: 'e2e key' }, value: btoa(key) })
+            .then(() => { w.__e2eKeyStored = true })
+        }, { key: sshd.privateKey, passphrase: VAULT_PASSPHRASE })
+        check(await until(async () => {
+          await unlockVault(app)
+          return await app.evaluate(() => !!(window as any).__e2eKeyStored)
+        }), 'SSH: the private key is stored in the vault')
+        const profile = {
+          type: 'ssh',
+          name: 'e2e sshd',
+          // No multiplexing, so the second tab makes a second connection and checks the host key again
+          options: { host: '127.0.0.1', port: sshd.port, user: sshd.user, auth: 'publicKey', privateKeys: ['vault://e2e-key'], reuseSession: false },
+        }
+        const first = await sshRoundTrip(app, profile, true)
+        check(first.prompted, 'SSH: an unknown host key is shown for verification')
+        check(first.output, 'SSH: a command runs in the shell over the gateway (key from the vault)')
+        const known = await app.evaluate(p => (window as any).__e2eInjector.get((window as any).__tabbyShared__['tabby-core'].ConfigService)
+          .store.ssh.knownHosts.some((h: any) => h.host === '127.0.0.1' && h.port === p), sshd.port)
+        check(known, 'SSH: the accepted host key is in the known hosts')
+        const second = await sshRoundTrip(app, profile, false)
+        check(second.output && !second.prompted, 'SSH: a known host connects without a prompt')
+        check(gateway.connections() === 2, `SSH: both connections went through the gateway (${gateway.connections()})`)
+      } finally {
+        gateway.stop()
+        sshd.stop()
+      }
+    }
   } catch (e) {
     // Leave the next failure self-explaining: where each page was and what it logged
     for (const page of browser.contexts().flatMap(c => c.pages())) {

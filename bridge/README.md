@@ -140,8 +140,10 @@ open after a config switch.
 
 ## Not verified here
 
-The unit tests use fakes; `bun run test:e2e` drives the real page, API and Tabby app in a browser, without a
-gateway. Not exercised: a real gateway's frame handling, and CSRF/CORS behaviour for split deployments.
+The unit tests use fakes; `bun run test:e2e` drives the real page, API and Tabby app in a browser. Its SSH check
+runs a throwaway OpenSSH server (`/usr/sbin/sshd`, skipped without it) and a stand-in gateway speaking the protocol
+above (`e2e/ssh.ts`). Not exercised: the real gateway's frame handling, and CSRF/CORS behaviour for split
+deployments.
 
 ## What the rest of the build needs
 

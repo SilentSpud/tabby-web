@@ -109,6 +109,14 @@ jobs:
         with:
           submodules: true
       - uses: oven-sh/setup-bun@v2
+      # The SSH client (scripts/ssh-wasm.mjs); clang is on the runner. The version is vendor/tabby's
+      # crates/tabby-ssh-web pin; without wasm-opt it is just bigger.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
