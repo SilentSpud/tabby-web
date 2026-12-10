@@ -45,6 +45,8 @@ pub struct Settings {
     pub hsts: Option<Hsts>,
     /// Sources the main page may open WebSockets to besides its own origin: the gateways, which users can pick.
     pub csp_gateway_sources: String,
+    /// Serve the Tabby app from its own origin (`APP_ORIGIN`, `SITE_ORIGIN`).
+    pub app_origin: Option<AppOrigin>,
     /// Set variables that no longer do anything, for one startup warning each.
     pub ignored: Vec<&'static str>,
 }
@@ -69,6 +71,22 @@ impl Hsts {
     pub fn header(&self) -> String {
         let sub = if self.include_subdomains { "; includeSubDomains" } else { "" };
         format!("max-age={}{sub}", self.max_age)
+    }
+}
+
+/// The Tabby app on an origin of its own, so script running in it can't use the main site's session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppOrigin {
+    /// Where `/terminal` and `/tabby-app/` are served, e.g. `https://terminal.example.com`.
+    pub app: String,
+    /// The main site, the only origin allowed to frame the app.
+    pub site: String,
+}
+
+impl AppOrigin {
+    /// `host[:port]` as browsers send it in `Host` for the app origin.
+    pub fn app_host(&self) -> &str {
+        self.app.split_once("://").map_or(&self.app, |(_, h)| h)
     }
 }
 
@@ -101,6 +119,19 @@ fn parse_secs(env: Env, name: &'static str, default: u64) -> Result<Option<Durat
     Ok((secs > 0).then(|| Duration::from_secs(secs)))
 }
 
+/// A bare `scheme://host[:port]` origin, serialized as browsers send it in `Origin`.
+fn parse_origin(env: Env, name: &'static str) -> Result<Option<String>, ConfigError> {
+    let Some(url) = parse_url(env, name)? else { return Ok(None) };
+    let invalid = |reason: &str| ConfigError::Invalid { name, reason: reason.to_owned() };
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(invalid("expected http(s)://host[:port]"));
+    }
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() {
+        return Err(invalid("an origin has no path, query or credentials"));
+    }
+    Ok(Some(url.origin().ascii_serialization()))
+}
+
 /// Space-separated CSP sources, e.g. `wss://gw.example.com`; nothing that could end the directive.
 fn parse_csp_sources(env: Env, name: &'static str, default: &str) -> Result<String, ConfigError> {
     let value = get(env, name).unwrap_or_else(|| default.to_owned());
@@ -111,6 +142,29 @@ fn parse_csp_sources(env: Env, name: &'static str, default: &str) -> Result<Stri
         });
     }
     Ok(value.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+fn parse_app_origin(env: Env, cookie_domain: Option<&str>) -> Result<Option<AppOrigin>, ConfigError> {
+    let (app, site) = (parse_origin(env, "APP_ORIGIN")?, parse_origin(env, "SITE_ORIGIN")?);
+    let Some(app) = app else { return Ok(None) };
+    let invalid = |name, reason: String| ConfigError::Invalid { name, reason };
+    let site = site.ok_or_else(|| invalid("SITE_ORIGIN", "required when APP_ORIGIN is set".into()))?;
+    let origin = AppOrigin { app, site };
+    if origin.app == origin.site {
+        return Err(invalid("APP_ORIGIN", "must differ from SITE_ORIGIN".into()));
+    }
+    // A Domain cookie that covers the app's host would hand it the session after all
+    let app_host = Url::parse(&origin.app).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+    if let Some(domain) = cookie_domain {
+        let domain = domain.trim_start_matches('.');
+        if app_host == domain || app_host.ends_with(&format!(".{domain}")) {
+            return Err(invalid(
+                "APP_ORIGIN",
+                format!("its host is inside the session cookie domain {domain}; use a host outside it"),
+            ));
+        }
+    }
+    Ok(Some(origin))
 }
 
 fn parse_url(env: Env, name: &'static str) -> Result<Option<Url>, ConfigError> {
@@ -207,15 +261,21 @@ impl Settings {
             max_age: age.as_secs(),
             include_subdomains: parse_bool(get(env, "HSTS_INCLUDE_SUBDOMAINS").as_deref()),
         });
+        let frontend_url = parse_url(env, "FRONTEND_URL")?;
+        let cors_extra_url = parse_url(env, "CORS_EXTRA_URL")?;
+        let session_cookie_domain = get(env, "SESSION_COOKIE_DOMAIN");
+        let cookie_domain = session_cookie_domain.clone().or_else(|| {
+            cors_extra_url.as_ref().or(frontend_url.as_ref()).and_then(|u| u.host_str().map(str::to_owned))
+        });
         Ok(Settings {
             database_url,
             port,
             debug,
             secret_key,
-            frontend_url: parse_url(env, "FRONTEND_URL")?,
+            frontend_url,
             backend_url: parse_url(env, "BACKEND_URL")?,
-            cors_extra_url: parse_url(env, "CORS_EXTRA_URL")?,
-            session_cookie_domain: get(env, "SESSION_COOKIE_DOMAIN"),
+            cors_extra_url,
+            session_cookie_domain,
             social,
             gateway_tls,
             github_eligible_sponsorships: get(env, "GITHUB_ELIGIBLE_SPONSORSHIPS")
@@ -228,6 +288,7 @@ impl Settings {
             },
             hsts,
             csp_gateway_sources: parse_csp_sources(env, "CSP_GATEWAY_SOURCES", "ws: wss:")?,
+            app_origin: parse_app_origin(env, cookie_domain.as_deref())?,
             ignored,
         })
     }
@@ -467,5 +528,36 @@ mod tests {
             let r = settings(&[("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k"), ("CSP_GATEWAY_SOURCES", bad)]);
             assert!(r.is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn app_origin() {
+        let base = [("DATABASE_URL", "sqlite://"), ("SECRET_KEY", "k")];
+        let with = |extra: &[(&str, &str)]| settings(&[&base[..], extra].concat());
+        assert_eq!(with(&[]).unwrap().app_origin, None);
+        let s = with(&[("APP_ORIGIN", "https://term.example.net/"), ("SITE_ORIGIN", "https://tabby.example.com")]);
+        let o = s.unwrap().app_origin.unwrap();
+        assert_eq!(o, AppOrigin { app: "https://term.example.net".into(), site: "https://tabby.example.com".into() });
+        assert_eq!(o.app_host(), "term.example.net");
+        let o = with(&[("APP_ORIGIN", "http://localhost:9090"), ("SITE_ORIGIN", "http://127.0.0.1:9090")]);
+        assert_eq!(o.unwrap().app_origin.unwrap().app_host(), "localhost:9090");
+        // SITE_ORIGIN is required, paths aren't origins, the two must differ
+        assert!(with(&[("APP_ORIGIN", "https://term.example.net")]).is_err());
+        assert!(with(&[("APP_ORIGIN", "https://term.example.net/app"), ("SITE_ORIGIN", "https://a.test")]).is_err());
+        assert!(with(&[("APP_ORIGIN", "ftp://term.example.net"), ("SITE_ORIGIN", "https://a.test")]).is_err());
+        assert!(with(&[("APP_ORIGIN", "https://a.test"), ("SITE_ORIGIN", "https://a.test/")]).is_err());
+        // A session cookie domain covering the app host would send it the session
+        let covered = with(&[
+            ("APP_ORIGIN", "https://term.example.com"),
+            ("SITE_ORIGIN", "https://tabby.example.com"),
+            ("SESSION_COOKIE_DOMAIN", ".example.com"),
+        ]);
+        assert!(covered.is_err());
+        let apart = with(&[
+            ("APP_ORIGIN", "https://term.example.net"),
+            ("SITE_ORIGIN", "https://tabby.example.com"),
+            ("SESSION_COOKIE_DOMAIN", ".example.com"),
+        ]);
+        assert!(apart.is_ok());
     }
 }

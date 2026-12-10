@@ -1,4 +1,4 @@
-//! Content Security Policies and HSTS.
+//! Content Security Policies, HSTS, and the Tabby app on its own origin (`APP_ORIGIN`).
 mod common;
 
 use std::sync::Arc;
@@ -8,6 +8,9 @@ use axum::body::Body;
 use common::*;
 use http::{HeaderMap, Request, StatusCode, header};
 use leptos::config::LeptosOptions;
+use sea_orm::EntityTrait;
+use serde_json::{Map, Value, json};
+use tabby_core::entities::user;
 use tabby_server::web::WebAssets;
 use tabby_server::{AppState, build_router};
 use tower::ServiceExt;
@@ -96,4 +99,57 @@ async fn same_origin_terminal() {
         assert!(policy.starts_with("default-src 'self'; script-src 'self' 'wasm-unsafe-eval';"), "{path}: {policy}");
         assert!(policy.ends_with("frame-ancestors 'self'"), "{path}: {policy}");
     }
+}
+
+async fn alice_session(state: &AppState) -> String {
+    let alice = user::Entity::find().all(&state.db).await.unwrap().into_iter().find(|u| u.username == "alice");
+    let data: Map<String, Value> =
+        [("_auth_user_id".to_owned(), json!(alice.unwrap().id.to_string()))].into_iter().collect();
+    tabby_server::session::store_new(&state.db, &data).await.unwrap()
+}
+
+#[tokio::test]
+async fn separate_app_origin() {
+    let site = tempfile::tempdir().unwrap();
+    let state = seeded(&[("APP_ORIGIN", "http://term.test:8080"), ("SITE_ORIGIN", "http://tabby.test:8080")]).await;
+    let session = format!("sessionid={}", alice_session(&state).await);
+    let app = with_site(state, site.path());
+    let (main, term) = ("tabby.test:8080", "term.test:8080");
+
+    // The app origin: the app, framed by the site only, and nothing else
+    for path in ["/terminal", "/tabby-app/index.html", "/tabby-app/assets/index-abc.js"] {
+        let (status, h, _) = get(&app, term, path, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(!h.contains_key(header::X_FRAME_OPTIONS), "{path}");
+        assert!(csp(&h).ends_with("frame-ancestors http://tabby.test:8080"), "{path}: {}", csp(&h));
+    }
+    let (status, h, _) = get(&app, term, "/", &[]).await;
+    assert_eq!((status, h[header::LOCATION].to_str().unwrap()), (StatusCode::FOUND, "http://tabby.test:8080"));
+    for path in ["/api/1/user", "/api/1/configs", "/login", "/admin", "/pkg/tabby-web.js", "/bridge/bridge.js"] {
+        let (status, h, _) = get(&app, term, path, &[("cookie", &session)]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(!h.contains_key(header::SET_COOKIE), "{path}");
+    }
+    let req = Request::post("/_sf/admin/me")
+        .header(header::HOST, term)
+        .header(header::COOKIE, &session)
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND);
+    // Naming the app origin in either host header is enough to land there
+    let (status, _, _) = get(&app, main, "/api/1/user", &[("cookie", &session), ("x-forwarded-host", term)]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The site: no app of its own any more, and its pages may frame only the app origin
+    for path in ["/terminal", "/tabby-app/index.html"] {
+        let (status, _, _) = get(&app, main, path, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let (status, h, body) = get(&app, main, "/", &[("cookie", &session)]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(csp(&h).contains("frame-src http://term.test:8080;"), "{}", csp(&h));
+    assert!(body.contains(r#"<meta name="tabby-app-origin" content="http://term.test:8080""#), "{body}");
+    let (status, _, _) = get(&app, main, "/api/1/user", &[("cookie", &session)]).await;
+    assert_eq!(status, StatusCode::OK);
 }

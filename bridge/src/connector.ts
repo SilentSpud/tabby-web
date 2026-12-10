@@ -1,5 +1,7 @@
 import { CONNECTOR_READY, REQUEST_CONNECTOR } from './protocol'
 import type { TabbyConnector, TabbySocket } from './protocol'
+import { serveConnector } from './remote'
+import type { PortLike } from './remote'
 import { GatewaySocket, asError } from './socket'
 import type { GatewayCredentials, GatewaySocketHost, WebSocketFactory } from './socket'
 
@@ -7,12 +9,15 @@ export const SAVE_DEBOUNCE_MS = 1000
 
 export interface IframeLike {
   src: string
-  readonly contentWindow: (Record<string, unknown> & { postMessage: (message: unknown, targetOrigin: string) => void }) | null
+  readonly contentWindow: (Record<string, unknown> & {
+    postMessage: (message: unknown, targetOrigin: string, transfer?: unknown[]) => void
+  }) | null
 }
 
 export interface MessageEventLike {
   data: unknown
   source: unknown
+  origin?: string
 }
 
 export interface WindowLike {
@@ -27,6 +32,11 @@ export interface BridgeEnv {
   setTimeout: (fn: () => void, ms: number) => unknown
   clearTimeout: (handle: unknown) => void
   readCookie: (name: string) => string | null
+  // This page's origin, and the Tabby app's when it is served from its own (`APP_ORIGIN`); unset in unit tests
+  // that only need the same-origin terminal.
+  origin?: string
+  appOrigin?: string | null
+  createChannel?: () => { port1: PortLike, port2: unknown }
 }
 
 export interface LoadOptions {
@@ -65,6 +75,8 @@ interface PendingSave {
 export class Bridge {
   private options: LoadOptions | null = null
   private connector: PageConnector | null = null
+  // The cross-origin terminal's end of the connector, while one is loaded
+  private port: { close: () => void } | null = null
   private readonly sockets = new Map<number, GatewaySocket>()
   private nextSocketId = 1
   private readonly pendingSaves = new Map<number, PendingSave>()
@@ -105,7 +117,7 @@ export class Bridge {
       this.temporaryContent.set(options.configId, '{}')
     }
     this.connector = new PageConnector(this, options)
-    options.iframe.src = options.terminalUrl ?? '/terminal'
+    options.iframe.src = this.terminalUrl(options)
   }
 
   async unload (): Promise<void> {
@@ -205,6 +217,19 @@ export class Bridge {
     return socket
   }
 
+  private terminalUrl (options: LoadOptions): string {
+    return options.terminalUrl ?? (this.env.appOrigin ? `${this.env.appOrigin}/terminal` : '/terminal')
+  }
+
+  // The terminal's origin when it differs from this page's, else null.
+  private crossOrigin (options: LoadOptions): string | null {
+    if (this.env.origin === undefined) {
+      return null
+    }
+    const origin = new URL(this.terminalUrl(options), this.env.origin).origin
+    return origin === this.env.origin ? null : origin
+  }
+
   private readonly onMessage = (event: MessageEventLike): void => {
     if (event.data !== REQUEST_CONNECTOR || !this.options || !this.connector) {
       return
@@ -213,8 +238,20 @@ export class Bridge {
     if (!target || (event.source != null && event.source !== target)) {
       return
     }
-    target['__connector__'] = this.connector
-    target.postMessage(CONNECTOR_READY, '*')
+    const origin = this.crossOrigin(this.options)
+    if (origin === null) {
+      target['__connector__'] = this.connector
+      target.postMessage(CONNECTOR_READY, '*')
+      return
+    }
+    // Another origin can't be handed an object: it gets a port, and only if it is the frame and origin we loaded
+    if (event.source !== target || event.origin !== origin || !this.env.createChannel) {
+      return
+    }
+    const channel = this.env.createChannel()
+    this.port?.close()
+    this.port = serveConnector(this.connector, channel.port1)
+    target.postMessage(CONNECTOR_READY, origin, [channel.port2])
   }
 
   private async teardown (): Promise<void> {
@@ -222,6 +259,8 @@ export class Bridge {
       this.connector.detach()
       this.connector = null
     }
+    this.port?.close()
+    this.port = null
     // Sockets live in this page, not the iframe, so reloading the iframe alone would leave them open.
     for (const socket of [...this.sockets.values()]) {
       socket.close(new Error('The terminal was reloaded'))

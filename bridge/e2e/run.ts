@@ -1,8 +1,10 @@
 // End to end against the real server (plan §4.6 step 6): login, config switch, settings, admin refusal and an
-// audited admin change, and the bridge contract with a real Tabby build in the iframe. Any Content Security
-// Policy violation, in the page or the iframe, fails the run.
+// audited admin change, and the bridge contract with a real Tabby build in the iframe. Runs twice: the terminal
+// on the site's origin, then on its own (APP_ORIGIN: localhost while the site is 127.0.0.1). Any Content
+// Security Policy violation, in the page or the iframe, fails the run.
 //
 //   cd bridge && bun run build && bun run test:e2e    (E2E_RELEASE=1 for a release site; it runs cargo leptos build)
+//   E2E_MODES=same-origin or E2E_MODES=app-origin runs one of the two
 import { chromium } from 'playwright'
 import type { Browser, Frame, Page } from 'playwright'
 import { ALICE_TOKEN, VERSION, login, startServer } from './server'
@@ -62,9 +64,23 @@ async function openDialog (page: Page, title: string): Promise<void> {
   await page.locator('dialog[open] .dlg-box').waitFor()
 }
 
-async function main (): Promise<void> {
-  const server = await startServer()
+interface Mode { name: string, port: number, env: (port: number) => Record<string, string> }
+
+const MODES: Mode[] = [
+  { name: 'same-origin', port: 9876, env: () => ({}) },
+  {
+    name: 'app-origin',
+    port: 9877,
+    env: port => ({ APP_ORIGIN: `http://localhost:${port}`, SITE_ORIGIN: `http://127.0.0.1:${port}` }),
+  },
+]
+
+async function main (mode: Mode): Promise<void> {
+  console.log(`\n# ${mode.name}`)
+  const port = Number(process.env.E2E_PORT ?? mode.port)
+  const server = await startServer(port, mode.env(port))
   const base = server.base
+  const appOrigin = mode.env(port).APP_ORIGIN
   const browser = await chromium.launch()
   const errors: string[] = []
   const violations: string[] = []
@@ -108,6 +124,19 @@ async function main (): Promise<void> {
     const booted = await until(async () => await frame.locator('app-root .preload-logo').count() === 0, 30_000)
     check(booted && await frame.locator('.boot-error').count() === 0, 'Tabby itself boots in the iframe')
 
+    if (appOrigin) {
+      // Script in the terminal gets neither the site's session nor its API
+      check(new URL(frame.url()).origin === appOrigin, `the terminal runs on ${appOrigin}`)
+      const inside = await frame.evaluate(async () => {
+        let parentReadable = true
+        try { void window.parent.document.title } catch { parentReadable = false }
+        return { cookies: document.cookie, api: (await fetch('/api/1/user')).status, sf: (await fetch('/_sf/admin/me', { method: 'POST' })).status, parentReadable }
+      })
+      check(inside.cookies === '' && !inside.parentReadable, 'the terminal sees no site cookies and cannot reach into the page')
+      check(inside.api === 404 && inside.sf === 404, 'the app origin answers no API or server function')
+      check((await api(dave, '/api/1/user')).username === 'dave', 'the site keeps its session')
+    }
+
     // Config switch: a new config becomes active, then the first one again
     const first = me.active_config
     await openDialog(dave, 'Manage configs')
@@ -130,7 +159,7 @@ async function main (): Promise<void> {
 
     // The admin zone refuses a non-staff session and a valid sync token
     const policy = (await dave.goto(`${base}/`))?.headers()['content-security-policy'] ?? ''
-    check(/script-src 'self' 'nonce-[\w-]{22}'/.test(policy) && policy.includes("frame-src 'self'"), 'the page carries a nonce CSP framing only the terminal origin')
+    check(/script-src 'self' 'nonce-[\w-]{22}'/.test(policy) && policy.includes(`frame-src ${appOrigin ?? "'self'"}`), 'the page carries a nonce CSP framing only the terminal origin')
     const refused = await dave.goto(`${base}/admin`)
     check(refused?.status() === 403, 'non-staff session gets 403 on /admin')
     const token = await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${ALICE_TOKEN}` } })
@@ -169,10 +198,13 @@ async function main (): Promise<void> {
   const real = errors.filter(e => !/403|favicon|Failed to load resource|^\d{3} |ERR_ABORTED/.test(e))
   check(real.length === 0, `no console errors${real.length ? `: ${real.join(' | ')}` : ''}`)
   check(violations.length === 0, `no CSP violations${violations.length ? `: ${[...new Set(violations)].join(' | ')}` : ''}`)
-  if (failures.length) {
-    console.error(`\n${failures.length} failed`)
-    process.exitCode = 1
-  }
 }
 
-await main()
+const only = process.env.E2E_MODES?.split(',')
+for (const mode of MODES.filter(m => !only || only.includes(m.name))) {
+  await main(mode)
+}
+if (failures.length) {
+  console.error(`\n${failures.length} failed`)
+  process.exitCode = 1
+}

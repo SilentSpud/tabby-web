@@ -20,6 +20,10 @@ services:
         # - CORS_EXTRA_URL=https://other-client.example.com
         # - SESSION_COOKIE_DOMAIN=.example.com
         #
+        # The Tabby app on a hostname of its own, out of reach of the site's session (see docs/DEPLOYMENT.md):
+        # - APP_ORIGIN=https://tabby-terminal.example.net
+        # - SITE_ORIGIN=https://tabby.example.com
+        #
         # Seconds; 0 turns one off. Header also bounds idle keep-alive connections:
         # - HTTP_HEADER_TIMEOUT=30
         # - HTTP_BODY_TIMEOUT=30

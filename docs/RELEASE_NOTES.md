@@ -51,6 +51,8 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
   `CSP_GATEWAY_SOURCES` for the gateways the page may connect to.
 - `Strict-Transport-Security` on HTTPS requests (`HSTS_MAX_AGE`, `HSTS_INCLUDE_SUBDOMAINS`).
 - Header and body read timeouts against slow clients (`HTTP_HEADER_TIMEOUT`, `HTTP_BODY_TIMEOUT`).
+- `APP_ORIGIN` serves the Tabby app from a hostname of its own, so script in the terminal can't use the site's
+  session ([deployment](DEPLOYMENT.md#the-tabby-app-on-its-own-origin)).
 
 ### Accounts and login
 

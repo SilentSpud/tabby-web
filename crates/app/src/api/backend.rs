@@ -78,6 +78,11 @@ impl Backend {
         Backend { db, settings, app }
     }
 
+    /// `APP_ORIGIN`, when the Tabby app is served from an origin of its own.
+    pub fn app_origin(&self) -> Option<&str> {
+        self.settings.app_origin.as_ref().map(|o| o.app.as_str())
+    }
+
     /// The viewer's row, if they are logged in and still active.
     async fn viewer_user(&self, viewer: &Viewer) -> BResult<Option<user::Model>> {
         let Some(id) = viewer.user_id else { return Ok(None) };

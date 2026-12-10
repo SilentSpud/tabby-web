@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
-use http::{HeaderValue, Method, StatusCode, header};
+use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use tabby_core::config::Settings;
 
 use crate::AppState;
@@ -21,18 +21,20 @@ const FALLBACK_CSP: &str = "default-src 'none'; frame-ancestors 'none'; base-uri
 /// `/bridge`); WASM needs `'wasm-unsafe-eval'`. `style-src-attr` is for the menus' `style=` anchors. The bridge
 /// opens the gateway WebSockets from this page, so `connect-src` lists the gateways (`CSP_GATEWAY_SOURCES`).
 pub fn page_csp(settings: &Settings, nonce: &str) -> String {
+    let frames = settings.app_origin.as_ref().map_or("'self'", |o| o.app.as_str());
     let gateways = &settings.csp_gateway_sources;
     format!(
         "default-src 'self'; script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; style-src 'self'; \
          style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' {gateways}; \
-         frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+         frame-src {frames}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     )
 }
 
 /// The Tabby app in the terminal iframe (`/terminal`, `/tabby-app/`): what its build needs, and nothing it
 /// doesn't. Adjust it here; docs/DEPLOYMENT.md ("Content Security Policy") lists each source's reason.
 /// It makes no requests of its own beyond its files: config and sockets go through the bridge in the page.
-pub fn terminal_csp() -> String {
+pub fn terminal_csp(settings: &Settings) -> String {
+    let ancestors = settings.app_origin.as_ref().map_or("'self'", |o| o.site.as_str());
     [
         ("default-src", "'self'"),
         // xterm's image addon decodes sixel with inline WebAssembly
@@ -47,7 +49,7 @@ pub fn terminal_csp() -> String {
         ("object-src", "'none'"),
         ("base-uri", "'self'"),
         ("form-action", "'none'"),
-        ("frame-ancestors", "'self'"),
+        ("frame-ancestors", ancestors),
     ]
     .iter()
     .map(|(directive, sources)| format!("{directive} {sources}"))
@@ -55,11 +57,31 @@ pub fn terminal_csp() -> String {
     .join("; ")
 }
 
+/// Whether the request is for the Tabby app's own origin (`APP_ORIGIN`). Either host header naming it is
+/// enough: that side only ever gets the app's files, so a doubtful request goes there.
+pub fn for_app_origin(settings: &Settings, headers: &HeaderMap, uri: &http::Uri) -> bool {
+    let Some(origin) = &settings.app_origin else { return false };
+    let app = origin.app_host();
+    let first = |name: header::HeaderName| {
+        headers.get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).map(str::trim)
+    };
+    [
+        first(header::HOST),
+        first(header::HeaderName::from_static("x-forwarded-host")),
+        uri.authority().map(|a| a.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|host| host.eq_ignore_ascii_case(app))
+}
+
 pub async fn headers(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let https = cookies::forwarded_https(req.headers());
+    // The app origin is framed by another origin, which X-Frame-Options can't name; its CSP says who may
+    let app_origin = for_app_origin(&state.settings, req.headers(), req.uri());
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    if !h.contains_key(header::X_FRAME_OPTIONS) {
+    if !h.contains_key(header::X_FRAME_OPTIONS) && !app_origin {
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     }
     if !h.contains_key(header::CONTENT_SECURITY_POLICY) {

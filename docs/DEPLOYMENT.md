@@ -9,6 +9,7 @@ This guide covers deploying Tabby Web in production, and upgrading an instance t
 - [Docker Compose Deployment](#docker-compose-deployment)
 - [Reverse Proxy Configuration](#reverse-proxy-configuration)
 - [Security Headers and Timeouts](#security-headers-and-timeouts)
+- [The Tabby App on Its Own Origin](#the-tabby-app-on-its-own-origin)
 - [OAuth Provider Setup](#oauth-provider-setup)
 - [Administrators](#administrators)
 - [Roles and Connection Limits](#roles-and-connection-limits)
@@ -211,7 +212,8 @@ frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-
 
 The page opens the WebSockets to the connection gateways, and users can enter their own gateway, so
 `connect-src` allows any `ws:`/`wss:` URL by default. If users only use the gateways you register, list them
-instead: `CSP_GATEWAY_SOURCES="wss://gw1.example.com wss://gw2.example.com"`.
+instead: `CSP_GATEWAY_SOURCES="wss://gw1.example.com wss://gw2.example.com"`. With
+[`APP_ORIGIN`](#the-tabby-app-on-its-own-origin), `frame-src` is that origin instead of `'self'`.
 
 The Tabby app in the terminal iframe (`/terminal`, `/tabby-app/`) has its own policy:
 
@@ -225,7 +227,7 @@ object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'
 and the user's custom CSS, `data:`/`blob:` for icons, fonts, image previews and downloads. The app makes no
 network requests of its own: configs and connections go through the page. A change to the app that needs more
 (a worker, WebAssembly from elsewhere) goes in `terminal_csp` in `crates/server/src/security.rs`, which lists each
-source with its reason.
+source with its reason. With `APP_ORIGIN`, `frame-ancestors` is `SITE_ORIGIN`.
 
 Other responses (the API, redirects, error pages) get `default-src 'none'; frame-ancestors 'none'; base-uri 'none';
 form-action 'none'`. `X-Frame-Options` stays as before: `DENY`, and `SAMEORIGIN` for the terminal.
@@ -250,6 +252,72 @@ Against clients that hold connections open by sending slowly (slowloris):
 through this server: the terminal's WebSockets go from the browser straight to the gateway. A reverse proxy that
 keeps idle upstream connections should drop them before the server does (nginx `keepalive_timeout` in the
 `upstream` block below 30 s), or it may now and then reuse one the server just closed.
+
+## The Tabby App on Its Own Origin
+
+By default the terminal iframe (`/terminal`) and the Tabby app (`/tabby-app/`) are served from the site's own
+origin. Script that gets into the Tabby app, through a malicious config or plugin or a bug in the terminal, then
+runs with the site's session: it could call the API and the admin zone as the user.
+
+Set `APP_ORIGIN` to serve the app from a second hostname instead:
+
+```env
+APP_ORIGIN=https://tabby-terminal.example.net
+SITE_ORIGIN=https://tabby.example.com
+```
+
+- The site's pages frame `APP_ORIGIN/terminal`, and that origin may only be framed by `SITE_ORIGIN`.
+- The app gets its config and its connections from the page through a `MessagePort`: load and save the config
+  the page chose, and open sockets through the gateways (the page enforces the connection limit, and the gateway
+  token never reaches the app). That is all it can ask for.
+- Requests for `APP_ORIGIN` (by `Host` or `X-Forwarded-Host`) get only `/terminal` and `/tabby-app/`; `/` redirects
+  to `SITE_ORIGIN`, anything else is 404. No session, no API, no server functions, no cookies.
+- The site stops serving `/terminal` and `/tabby-app/` itself.
+
+Requirements:
+
+- A hostname the site's cookies don't reach. A different registrable domain (`example.net` beside
+  `example.com`) is best: it is also cross-site to the browser. A sibling subdomain works too, but not one inside
+  `SESSION_COOKIE_DOMAIN`, and the server refuses to start if it is. Two ports on one hostname don't separate
+  cookies at all; use that for testing only.
+- The proxy sends both hostnames to the same `tabby` server with the `Host` header (or `X-Forwarded-Host`) intact.
+- Both on HTTPS in production, with the same `X-Forwarded-Proto` handling as the site.
+
+Nginx, beside the site's `server` block from [Reverse Proxy Configuration](#reverse-proxy-configuration):
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name tabby-terminal.example.net;
+
+    ssl_certificate /path/to/terminal-cert.pem;
+    ssl_certificate_key /path/to/terminal-key.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:9090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Caddy:
+
+```caddyfile
+tabby.example.com, tabby-terminal.example.net {
+    reverse_proxy localhost:9090
+}
+```
+
+Traefik: add ``Host(`tabby-terminal.example.net`)`` to the router's rule
+(``Host(`tabby.example.com`) || Host(`tabby-terminal.example.net`)``).
+
+Check it: `curl -sI https://tabby-terminal.example.net/terminal` shows
+`frame-ancestors https://tabby.example.com`, `curl -s -o /dev/null -w '%{http_code}'
+https://tabby-terminal.example.net/api/1/user` prints `404`, and the terminal works at `https://tabby.example.com`.
+Unset both variables to go back to one origin.
 
 ## OAuth Provider Setup
 
@@ -536,3 +604,5 @@ A certificate or hostname error in the log means the gateway's certificate doesn
 - Mixed content (HTTP/HTTPS) or a proxy that drops the WebSocket upgrade: check the browser console.
 - A gateway the page's policy doesn't allow: the console says `Refused to connect`; add it to
   `CSP_GATEWAY_SOURCES`.
+- With `APP_ORIGIN`: `Refused to frame` means `SITE_ORIGIN` isn't the site's origin exactly as the browser sees it
+  (scheme, host and port), or the proxy doesn't send the terminal's hostname to the server.
