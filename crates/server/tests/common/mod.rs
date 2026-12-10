@@ -127,3 +127,14 @@ pub async fn call(
 pub fn json(body: &Bytes) -> Value {
     serde_json::from_slice(body).unwrap()
 }
+
+/// Page renders in two tests' runtimes at once occasionally never finish (about 1 run in 20), so tests that render
+/// pages take turns. The server itself renders concurrently without trouble; this needs several runtimes in one
+/// process.
+static PAGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Held for the whole test by every test that renders a page.
+#[allow(dead_code)]
+pub async fn rendering_pages() -> tokio::sync::MutexGuard<'static, ()> {
+    PAGES.lock().await
+}

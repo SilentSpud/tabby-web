@@ -42,6 +42,7 @@ fn with_site(mut state: AppState, site: &std::path::Path) -> Router {
 
 #[tokio::test]
 async fn pages_carry_a_nonce_policy() {
+    let _pages = common::rendering_pages().await;
     let e = env().await;
     let (status, h, body) = get(&e.app, "tabby", "/", &[]).await;
     assert_eq!(status, StatusCode::OK);
@@ -63,6 +64,7 @@ async fn pages_carry_a_nonce_policy() {
 
 #[tokio::test]
 async fn other_responses_get_the_fallback_policy() {
+    let _pages = common::rendering_pages().await;
     let e = env().await;
     let (_, h, _) = get(&e.app, "tabby", "/api/1/versions", &[]).await;
     assert_eq!(csp(&h), "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
@@ -70,6 +72,7 @@ async fn other_responses_get_the_fallback_policy() {
 
 #[tokio::test]
 async fn gateway_sources_are_configurable() {
+    let _pages = common::rendering_pages().await;
     let e = env_with(&[("CSP_GATEWAY_SOURCES", "wss://gw.example.com")]).await;
     let (_, h, _) = get(&e.app, "tabby", "/login", &[]).await;
     assert!(csp(&h).contains("connect-src 'self' wss://gw.example.com;"), "{}", csp(&h));
@@ -77,6 +80,7 @@ async fn gateway_sources_are_configurable() {
 
 #[tokio::test]
 async fn hsts_only_over_https() {
+    let _pages = common::rendering_pages().await;
     let e = env().await;
     let (_, h, _) = get(&e.app, "tabby", "/api/1/versions", &[]).await;
     assert!(!h.contains_key(header::STRICT_TRANSPORT_SECURITY));
@@ -89,6 +93,7 @@ async fn hsts_only_over_https() {
 
 #[tokio::test]
 async fn same_origin_terminal() {
+    let _pages = common::rendering_pages().await;
     let site = tempfile::tempdir().unwrap();
     let app = with_site(seeded(&[]).await, site.path());
     for path in ["/terminal", "/tabby-app/index.html", "/tabby-app/assets/index-abc.js"] {
@@ -110,6 +115,7 @@ async fn alice_session(state: &AppState) -> String {
 
 #[tokio::test]
 async fn separate_app_origin() {
+    let _pages = common::rendering_pages().await;
     let site = tempfile::tempdir().unwrap();
     let state = seeded(&[("APP_ORIGIN", "http://term.test:8080"), ("SITE_ORIGIN", "http://tabby.test:8080")]).await;
     let session = format!("sessionid={}", alice_session(&state).await);
