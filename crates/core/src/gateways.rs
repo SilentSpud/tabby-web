@@ -19,6 +19,8 @@ use crate::config::GatewayTls;
 use crate::entities::gateway;
 use crate::{CoreError, CoreResult};
 
+pub mod limits;
+
 pub const NO_GATEWAYS: &str = "No connection gateways available.";
 /// Python had no timeout, so one silent gateway hung the request (B13).
 pub const TIMEOUT: Duration = Duration::from_secs(5);

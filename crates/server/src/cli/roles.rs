@@ -120,10 +120,18 @@ impl From<RuleSpec> for RuleKind {
     }
 }
 
-/// At server start: gateway TLS warnings, and roles seeded from the environment the first time.
+/// At server start: gateway TLS warnings and login setting, and roles seeded from the environment the first time.
 pub async fn startup(conn: &DatabaseConnection, settings: &Settings) {
     for warning in gateways::startup_warnings(&settings.gateway_tls) {
         tracing::warn!("{warning}");
+    }
+    if settings.gateway_require_login {
+        tracing::info!("CONNECTION_GATEWAY_REQUIRE_LOGIN: connection gateways are for signed-in users only");
+    } else {
+        tracing::warn!(
+            "CONNECTION_GATEWAY_REQUIRE_LOGIN is off: anyone who can reach this server can get gateway tokens, \
+             limited per IP address only"
+        );
     }
     match roles::seed_from_settings(conn, settings).await {
         Ok(Seeded::Created { roles, force_pro_grants }) => tracing::info!(

@@ -2,7 +2,7 @@
 //! content is never among them (§4.3).
 use serde::{Deserialize, Serialize};
 
-/// `GET /api/1/user`, plus `is_staff`, `roles` and `connection_limit`.
+/// `GET /api/1/user`, plus `is_staff`, `roles` and `connection_limit`, without `config_sync_token` (stored hashed).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: i64,
@@ -10,7 +10,6 @@ pub struct User {
     pub active_config: Option<i64>,
     pub custom_connection_gateway: Option<String>,
     pub custom_connection_gateway_token: Option<String>,
-    pub config_sync_token: String,
     pub is_pro: bool,
     pub is_sponsor: bool,
     pub github_username: Option<String>,
@@ -220,8 +219,6 @@ pub struct MergeResult {
     pub survivor_id: i64,
     pub moved_configs: u32,
     pub moved_social: u32,
-    /// The loser's sync token, so the admin can tell that user to switch (§3.4 step 5).
-    pub loser_token: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

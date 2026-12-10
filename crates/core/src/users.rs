@@ -6,26 +6,48 @@ use sea_orm::{
     QueryFilter, QueryOrder, TransactionTrait,
 };
 
-use crate::entities::{config, social_auth, user};
+use crate::entities::{config, session, social_auth, user};
 use crate::{CoreError, CoreResult, util};
 
 pub const GATEWAY_MAX: usize = 255;
 
-/// The user a sync token belongs to. Tokens are unique (m0003), so at most one row matches.
+/// The user a sync token belongs to. Tokens are stored hashed and unique (m0003, m0007), so at most one row
+/// matches. A plaintext row (written by a rolled-back Django in between) still works once and is hashed then;
+/// a stored hash is never accepted as a token.
 pub async fn find_by_sync_token(db: &impl ConnectionTrait, token: &str) -> CoreResult<Option<user::Model>> {
-    if token.is_empty() {
+    if token.is_empty() || token.starts_with(util::SYNC_TOKEN_HASH_PREFIX) {
         return Ok(None);
     }
-    let found = user::Entity::find().filter(user::Column::ConfigSyncToken.eq(token)).one(db).await?;
-    Ok(found.filter(|u| util::secure_eq(&u.config_sync_token, token)))
+    let hashed = util::hash_sync_token(token);
+    let found = user::Entity::find().filter(user::Column::ConfigSyncToken.eq(&hashed)).one(db).await?;
+    if found.is_some() {
+        return Ok(found);
+    }
+    let Some(legacy) = user::Entity::find().filter(user::Column::ConfigSyncToken.eq(token)).one(db).await? else {
+        return Ok(None);
+    };
+    if !util::secure_eq(&legacy.config_sync_token, token) {
+        return Ok(None);
+    }
+    let mut model: user::ActiveModel = legacy.into();
+    model.config_sync_token = Set(hashed);
+    Ok(Some(model.update(db).await?))
 }
 
-/// Issues a new sync token; the old one stops working at once.
-pub async fn regenerate_sync_token(db: &impl ConnectionTrait, user: user::Model) -> CoreResult<user::Model> {
+/// Deletes every browser session of `user_id`; sync tokens are untouched. Returns how many there were.
+pub async fn end_sessions(db: &impl ConnectionTrait, user_id: i64) -> Result<u64, sea_orm::DbErr> {
+    let res = session::Entity::delete_many().filter(session::Column::UserId.eq(user_id)).exec(db).await?;
+    Ok(res.rows_affected)
+}
+
+/// Issues a new sync token; the old one stops working at once. Returns the token itself, which is shown once:
+/// only its hash is stored.
+pub async fn regenerate_sync_token(db: &impl ConnectionTrait, user: user::Model) -> CoreResult<(user::Model, String)> {
+    let token = util::new_sync_token();
     let mut model: user::ActiveModel = user.into();
-    model.config_sync_token = Set(util::new_sync_token());
+    model.config_sync_token = Set(util::hash_sync_token(&token));
     model.modified_at = Set(util::now());
-    Ok(model.update(db).await?)
+    Ok((model.update(db).await?, token))
 }
 
 /// What `PUT /api/1/user` may change. `config_sync_token` is deliberately absent (B5).

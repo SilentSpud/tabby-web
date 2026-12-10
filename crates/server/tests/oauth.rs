@@ -334,7 +334,13 @@ async fn assert_adopted(
     let row = &e.rows().await[0];
     assert_eq!((row.provider.as_str(), row.uid.as_str(), row.user_id), (provider, canonical, owner.id));
     let extra = row.extra();
-    assert_eq!(extra["access_token"], json!(if provider == "github" { "gho_frank" } else { "at-123" }));
+    // Only GitHub's access token is kept, for the sponsor check; no provider's refresh or ID token is
+    if provider == "github" {
+        assert_eq!(extra["access_token"], json!("gho_frank"));
+    } else {
+        assert!(extra.get("access_token").is_none(), "{provider}: {extra:?}");
+    }
+    assert!(extra.get("refresh_token").is_none() && extra.get("id_token").is_none(), "{provider}: {extra:?}");
     assert!(extra["auth_time"].as_i64().unwrap() >= now() - 60, "{provider}: extra_data refreshed");
 }
 
@@ -356,10 +362,7 @@ async fn gitlab_row_adopted() {
     e.userinfo(json!({"id": 42, "username": "gl", "email": "gl@example.test", "name": "Gil Lab", "confirmed_at": "2020-01-01"}));
     assert_adopted(&e, "gitlab", "42", "42", "c", None).await;
     let extra = e.rows().await[0].extra();
-    assert_eq!(
-        (extra["id"].clone(), extra["expires"].clone(), extra["refresh_token"].clone()),
-        (json!(42), json!(3600), json!("rt-123"))
-    );
+    assert_eq!((extra["id"].clone(), extra["expires"].clone()), (json!(42), json!(3600)));
 }
 
 #[tokio::test]
@@ -396,7 +399,6 @@ async fn azure_tenant_row_adopted() {
     assert_adopted(&e, "azuread-tenant-oauth2", "az-sub", "az-sub", "c", Some(c)).await;
     let extra = e.rows().await[0].extra();
     assert_eq!(extra["groups"], json!(["ops"]));
-    assert!(extra["id_token"].as_str().is_some_and(|t| !t.is_empty()));
     assert_eq!(extra["first_name"], json!("Ann"));
 }
 
@@ -605,6 +607,95 @@ async fn state_checks() {
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 }
 
+fn session_row(e: &Env, jar: &Jar) -> impl std::future::Future<Output = tabby_core::entities::session::Model> {
+    let key = jar["sessionid"].clone();
+    let db = e.db.clone();
+    async move { tabby_core::entities::session::Entity::find_by_id(key).one(&db).await.unwrap().unwrap() }
+}
+
+#[tokio::test]
+async fn pending_sessions_expire_within_an_hour() {
+    let e = env().await;
+    let mut jar = Jar::new();
+    let q = e.start("github", None, &mut jar).await;
+    let pending = session_row(&e, &jar).await;
+    let left = pending.expiry_date - util::now();
+    assert!(left <= chrono::Duration::hours(1) && left > chrono::Duration::minutes(59), "{left}");
+    assert_eq!(pending.user_id, None);
+
+    // Logging in moves it to a new key with the full two weeks and the user on the row
+    assert_eq!(e.callback("github", "dave", &q["state"], &mut jar).await.status(), StatusCode::FOUND);
+    let row = session_row(&e, &jar).await;
+    assert_ne!(row.id, pending.id);
+    assert!(row.expiry_date - util::now() > chrono::Duration::days(13));
+    assert_eq!(row.user_id, e.session_user(&jar).await);
+    // Starting another login (connecting an account) while logged in keeps the full age
+    e.start("gitlab", None, &mut jar).await;
+    assert!(session_row(&e, &jar).await.expiry_date - util::now() > chrono::Duration::days(13));
+
+    // The cleanup takes expired pending rows and nothing else
+    let mut other = Jar::new();
+    e.start("github", None, &mut other).await;
+    let stale = session_row(&e, &other).await;
+    let mut am: tabby_core::entities::session::ActiveModel = stale.clone().into();
+    am.expiry_date = Set(util::now() - chrono::Duration::seconds(1));
+    am.update(&e.db).await.unwrap();
+    assert_eq!(tabby_server::session::delete_expired(&e.db).await.unwrap(), 1);
+    assert!(tabby_core::entities::session::Entity::find_by_id(stale.id).one(&e.db).await.unwrap().is_none());
+    assert!(e.session_user(&jar).await.is_some());
+}
+
+#[tokio::test]
+async fn logout_everywhere_ends_every_session() {
+    let e = env().await;
+    let (mut laptop, mut phone, mut other) = (Jar::new(), Jar::new(), Jar::new());
+    e.login("github", "dave", None, &mut laptop).await;
+    e.login("github", "dave", None, &mut phone).await;
+    e.login("github", "erin", None, &mut other).await;
+    let dave = e.session_user(&laptop).await.unwrap();
+    assert_eq!(e.session_user(&phone).await, Some(dave));
+
+    let post = |jar: &Jar, csrf: bool| {
+        let cookies: Vec<String> = jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut req = Request::post("/api/1/auth/logout-everywhere")
+            .header(header::HOST, e.host)
+            .header(header::COOKIE, cookies.join("; "));
+        if csrf {
+            req = req.header("x-xsrf-token", jar.get("XSRF-TOKEN").cloned().unwrap_or_default());
+        }
+        e.app.clone().oneshot(req.body(Body::empty()).unwrap())
+    };
+    // CSRF applies, and a sync token can't do it
+    assert_eq!(post(&laptop, false).await.unwrap().status(), StatusCode::FORBIDDEN);
+    let u = user::Entity::find_by_id(dave).one(&e.db).await.unwrap().unwrap();
+    let (u, token) = tabby_core::users::regenerate_sync_token(&e.db, u).await.unwrap();
+    let res = e
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/api/1/auth/logout-everywhere")
+                .header(header::HOST, e.host)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(e.session_user(&phone).await, Some(dave));
+
+    let res = post(&laptop, true).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(cookies_of(&res).iter().any(|(name, _, expired)| name == "sessionid" && *expired));
+    assert_eq!(e.session_user(&laptop).await, None);
+    assert_eq!(e.session_user(&phone).await, None);
+    assert!(e.session_user(&other).await.is_some(), "other users stay logged in");
+    // The sync token is not a session and keeps working
+    let res = e.get_with("/api/1/user", &[("authorization", &format!("Bearer {token}"))], &mut Jar::new()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(u.id, dave);
+}
+
 #[tokio::test]
 async fn cookies_are_secure_behind_an_https_proxy() {
     let e = env().await;
@@ -642,7 +733,7 @@ async fn new_user_username_rules() {
     let u = user::Entity::find_by_id(e.session_user(&jar).await.unwrap()).one(&e.db).await.unwrap().unwrap();
     assert!(u.username.starts_with("dave") && u.username.len() == 4 + 16, "{}", u.username);
     assert_eq!((u.first_name.as_str(), u.last_name.as_str()), ("Dave", "Example"));
-    assert_eq!(u.config_sync_token.len(), 128);
+    assert!(u.config_sync_token.starts_with(util::SYNC_TOKEN_HASH_PREFIX), "new accounts store a hash");
     assert!(u.password.starts_with('!') && u.last_login.is_some());
 
     // Azure's username is the full name, cleaned

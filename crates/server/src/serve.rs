@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use http::Request;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
@@ -29,9 +30,9 @@ pub async fn run(listener: TcpListener, app: Router, timeouts: HttpTimeouts, shu
     let graceful = GracefulShutdown::new();
     let mut shutdown = pin!(shutdown);
     loop {
-        let stream = tokio::select! {
+        let (stream, peer) = tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
+                Ok(accepted) => accepted,
                 Err(e) => {
                     // Usually EMFILE or a connection reset before accept: back off instead of spinning
                     tracing::debug!("accept failed: {e}");
@@ -43,7 +44,9 @@ pub async fn run(listener: TcpListener, app: Router, timeouts: HttpTimeouts, shu
         };
         let _ = stream.set_nodelay(true);
         let body_timeout = timeouts.body;
-        let service = app.clone().map_request(move |req: Request<Incoming>| {
+        let service = app.clone().map_request(move |mut req: Request<Incoming>| {
+            // What `into_make_service_with_connect_info` would add: the per-IP gateway limit reads it
+            req.extensions_mut().insert(ConnectInfo(peer));
             req.map(|body| match body_timeout {
                 Some(t) => Body::new(TimeoutBody::new(t, body)),
                 None => Body::new(body),

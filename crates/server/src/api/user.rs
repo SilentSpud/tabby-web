@@ -1,5 +1,5 @@
-//! `/api/1/user`: the caller's profile. `config_sync_token` is read-only (B5); `active_config` must be the
-//! caller's own (B6).
+//! `/api/1/user`: the caller's profile. `config_sync_token` is read-only (B5) and always empty, since only its hash
+//! is stored; `active_config` must be the caller's own (B6).
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -42,7 +42,8 @@ async fn render(state: &AppState, user: user::Model) -> ApiResult<Json<UserOut>>
         active_config: user.active_config_id,
         custom_connection_gateway: user.custom_connection_gateway,
         custom_connection_gateway_token: user.custom_connection_gateway_token,
-        config_sync_token: user.config_sync_token,
+        // Stored hashed (m0007): there is nothing to show. Kept as a string so the response keeps its shape
+        config_sync_token: String::new(),
         is_pro: s.is_pro,
         is_sponsor: s.is_sponsor,
         github_username: s.github_username,

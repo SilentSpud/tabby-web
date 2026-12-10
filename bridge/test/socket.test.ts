@@ -134,6 +134,15 @@ describe('gateway socket', () => {
     expect(ws.binaryFrames()).toEqual([])
   })
 
+  test('login required and server-side limits show the server\'s reason', async () => {
+    const login = await openSocket(() => ({ status: 403, body: { detail: 'Log in to connect through a connection gateway.' } }))
+    expect(login.rec.errors).toEqual(['Log in to connect through a connection gateway.'])
+    const limit = await openSocket(() => ({ status: 429, body: { detail: 'Too many connection requests. Try again in 5 s.' } }))
+    expect(limit.rec.errors).toEqual(['Too many connection requests. Try again in 5 s.'])
+    const bare = await openSocket(() => ({ status: 429 }))
+    expect(bare.rec.errors).toEqual(['Couldn\'t choose a connection gateway (HTTP 429)'])
+  })
+
   test('no gateways available', async () => {
     const { rec } = await openSocket(() => ({ status: 503, body: { detail: 'no_gateways' } }))
     expect(FakeWebSocket.instances).toHaveLength(0)

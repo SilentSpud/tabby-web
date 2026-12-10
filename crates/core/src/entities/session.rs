@@ -9,6 +9,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub data: String,
     pub expiry_date: DateTime<Utc>,
+    /// The logged-in user, kept in step with `data` so their sessions can be ended together (m0006).
+    pub user_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

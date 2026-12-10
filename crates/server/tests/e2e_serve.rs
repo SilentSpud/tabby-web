@@ -48,7 +48,7 @@ async fn seed(db: &sea_orm::DatabaseConnection) {
         date_joined: Set(now),
         created_at: Set(now),
         modified_at: Set(now),
-        config_sync_token: Set(ALICE_TOKEN.into()),
+        config_sync_token: Set(util::hash_sync_token(ALICE_TOKEN)),
         force_pro: Set(false),
         ..Default::default()
     }

@@ -423,8 +423,10 @@ docker compose exec tabby tabby user list --q alice
 docker compose exec tabby tabby audit --since 7d
 ```
 
-Existing `is_staff` and `is_superuser` flags carry over. Only a superuser can change staff flags or roles. Admin
-actions accept a browser session only, never a sync token, and every change writes an audit entry.
+Existing `is_staff` and `is_superuser` flags carry over. Only a superuser can change staff flags or roles, or act on
+another staff or superuser account at all (flags, gateway, token, logins, configs, role grants, merge, delete);
+plain staff manage regular users and their own account. Admin actions accept a browser session only, never a sync
+token, and every change writes an audit entry.
 
 ## Roles and Connection Limits
 
@@ -451,7 +453,9 @@ tabby role grant alice Power
 tabby role explain alice          # roles, why, and the effective limit
 ```
 
-Rule kinds: `github-sponsor`, `oidc-group`, `staff`, `logged-in`. The limit is enforced in the browser, as before.
+Rule kinds: `github-sponsor`, `oidc-group`, `staff`, `logged-in`. The page enforces the limit on open connections,
+as before; the server caps how many gateway tokens a user gets per minute at the same number ([Gateway access and
+limits](#gateway-access-and-limits)).
 
 ### Groups from LDAP
 
@@ -503,6 +507,32 @@ gateway and collect tokens.
 All three files must exist when the server starts. A gateway that doesn't answer within 5 s is skipped and the next
 one is tried.
 
+### Gateway access and limits
+
+`POST /api/1/gateways/choose` hands out a token for one of the shared gateways. It now needs a signed-in user
+(`CONNECTION_GATEWAY_REQUIRE_LOGIN`, on by default): **visitors who aren't logged in can still open the terminal,
+but can't connect over SSH or Telnet until they log in.** Users with their own gateway in Settings don't use this
+endpoint. Set `CONNECTION_GATEWAY_REQUIRE_LOGIN=0` to give anonymous visitors tokens again, as Django did; the
+server logs a warning at startup.
+
+The server also limits how tokens are handed out, per user (per client IP for anonymous visitors):
+
+- At most 20 requests a minute, whatever the user's role.
+- A token counts against the user's [connection limit](#roles-and-connection-limits) for a minute after it is
+  issued, so a user limited to 3 connections gets at most 3 tokens a minute.
+
+A refused request gets `429 Too Many Requests` with `Retry-After`, and the terminal shows the reason.
+
+The counts live in memory: each server process keeps its own, and a restart clears them. For anonymous visitors
+the client IP is the peer address, or the last `X-Forwarded-For` hop when the peer is a loopback or private
+address (a reverse proxy).
+
+**What this doesn't do.** The limit on *open* connections is still enforced by the page only. The gateway protocol
+has one admin message, `authorize-client`: tokens carry no user, never expire on the gateway, are used once, and
+the gateway doesn't report when a connection closes. So the server can't count open connections, and a modified
+client can hold more than its limit open by spacing out its requests. Closing that gap needs a gateway that binds
+tokens to a user and reports session ends or enforces a per-token concurrency itself.
+
 ## Upgrading to the Non-Root Image
 
 Images from this release on run the server as the `tabby` user (uid 1000) and listen on **8080** instead of 80.
@@ -531,7 +561,10 @@ The Rust server uses the same database, tables and rows. Plan for a short downti
 
 - **Everyone is logged out once.** Django sessions can't be read by the new server. Sync tokens are not affected,
   so desktop apps keep syncing.
-- Sync tokens can no longer be edited, only regenerated.
+- Sync tokens can no longer be edited, only regenerated. They are stored hashed, so Settings can't show the current
+  one: a new token is shown once, when it's generated.
+- Anonymous visitors can't connect over SSH or Telnet through the shared gateways until they log in (see
+  [Gateway access and limits](#gateway-access-and-limits)).
 - See the [release notes](RELEASE_NOTES.md) for the full list.
 
 ### Before the upgrade
@@ -545,6 +578,9 @@ The Rust server uses the same database, tables and rows. Plan for a short downti
      `CONNECTION_GATEWAY_TLS_INSECURE=1` (see [Gateway TLS](#gateway-tls)).
    - Remove `APP_DIST_STORAGE`, `NPM_REGISTRY` and the `app-dist` volume: the image serves its own Tabby app.
    - Remove `ALLOW_TABBY_SH_EMBED` (ignored with a warning): this fork never trusts `https://tabby.sh`.
+   - Anonymous visitors can no longer connect through the shared gateways; set
+     `CONNECTION_GATEWAY_REQUIRE_LOGIN=0` to keep allowing it (see
+     [Gateway access and limits](#gateway-access-and-limits)).
    - `GITHUB_ELIGIBLE_SPONSORSHIPS`/`GITHUB_SPONSORS_MIN_PAYMENT` are read once to seed roles.
 3. Run the new image against a copy of the database and look for duplicate accounts:
 
@@ -592,9 +628,12 @@ no Django table, apart from regenerating sync tokens that collide (rare).
 
 ### Rollback
 
-The new migrations only add tables and indexes, so the previous Django image runs on the same database for one
+The new migrations add tables, columns and indexes, so the previous Django image runs on the same database for one
 release. Stop the new container and start the old image; everyone is logged out once more. Changes made in between
-(new users, configs, merges) are kept, but roles, sessions and the audit log are invisible to Django. Drop the
+(new users, configs, merges) are kept, but roles, sessions and the audit log are invisible to Django. Sync tokens
+are the exception: they are stored hashed now (m0007), which can't be undone, so after a rollback **every desktop
+app stops syncing** until its user copies the token Django shows in Settings (Django shows the stored value, and
+accepts it as the token). Moving forward again keeps such tokens working; each is hashed at its first use. Drop the
 email index before rolling back if a Django login could create a user whose email differs from another only in
 case.
 

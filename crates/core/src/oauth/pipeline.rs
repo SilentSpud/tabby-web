@@ -179,7 +179,8 @@ async fn create_user<C: ConnectionTrait>(db: &C, id: &Identity) -> Result<user::
         created_at: Set(now),
         modified_at: Set(now),
         active_config_id: Set(None),
-        config_sync_token: Set(util::new_sync_token()),
+        // Nobody sees this one: the user generates the token they'll use in Settings
+        config_sync_token: Set(util::hash_sync_token(&util::new_sync_token())),
         force_pro: Set(false),
         ..Default::default()
     }

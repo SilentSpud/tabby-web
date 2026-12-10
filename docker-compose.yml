@@ -70,6 +70,8 @@ services:
         # - CONNECTION_GATEWAY_AUTH_KEY=/certs/client.key
         # Skip gateway certificate checks, as the Django version did:
         # - CONNECTION_GATEWAY_TLS_INSECURE=1
+        # Let visitors who aren't logged in use the shared gateways (off by default):
+        # - CONNECTION_GATEWAY_REQUIRE_LOGIN=0
         #
         # Seed the roles on first start only; manage them with `tabby role` afterwards:
         # - GITHUB_ELIGIBLE_SPONSORSHIPS=your_github_login

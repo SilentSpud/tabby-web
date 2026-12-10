@@ -8,6 +8,15 @@ pub fn new_sync_token() -> String {
     hex::encode(bytes)
 }
 
+/// Marks a stored sync token as a hash. Anything else in the column is a plaintext token from before m0007.
+pub const SYNC_TOKEN_HASH_PREFIX: &str = "sha256:";
+
+/// What `app_user.config_sync_token` holds for `token`. Tokens are 512 random bits, so a fast hash is enough.
+pub fn hash_sync_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{SYNC_TOKEN_HASH_PREFIX}{}", hex::encode(Sha256::digest(token.as_bytes())))
+}
+
 /// Django's unusable-password form: no password login exists.
 pub fn unusable_password() -> String {
     format!("!{}", random_string(40))
@@ -49,6 +58,13 @@ mod tests {
         assert!(t.chars().all(|c| c.is_ascii_hexdigit()));
         assert!(unusable_password().starts_with('!'));
         assert_eq!(unusable_password().len(), 41);
+    }
+
+    #[test]
+    fn token_hashes() {
+        let h = hash_sync_token("abc");
+        assert_eq!(h, "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_ne!(hash_sync_token(&new_sync_token()), hash_sync_token(&new_sync_token()));
     }
 
     #[test]

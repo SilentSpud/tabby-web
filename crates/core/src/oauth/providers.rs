@@ -346,7 +346,20 @@ pub(super) async fn finish(
     if id.uid.is_empty() {
         return Err(LoginError::Provider(format!("{} returned no account id", backend.name())));
     }
-    Ok(id)
+    Ok(without_unused_tokens(id))
+}
+
+/// Provider credentials nothing reads after login.
+pub const UNUSED_TOKENS: &[&str] = &["access_token", "refresh_token", "id_token"];
+
+/// Drops what [`UNUSED_TOKENS`] names, except GitHub's access token, which the sponsor check uses (`sponsors`).
+fn without_unused_tokens(mut id: Identity) -> Identity {
+    for key in UNUSED_TOKENS {
+        if !(id.backend == Backend::Github && *key == "access_token") {
+            id.extra_data.remove(*key);
+        }
+    }
+    id
 }
 
 #[cfg(test)]

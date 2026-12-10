@@ -2,8 +2,17 @@
 
 /// `POST /api/1/auth/logout` with the CSRF header the REST API wants, then back to `/`.
 pub fn logout() {
+    post_then_home("/api/1/auth/logout");
+}
+
+/// Ends every session of the user, this one included, then back to `/`.
+pub fn logout_everywhere() {
+    post_then_home("/api/1/auth/logout-everywhere");
+}
+
+fn post_then_home(_path: &'static str) {
     #[cfg(feature = "hydrate")]
-    leptos::task::spawn_local(async {
+    leptos::task::spawn_local(async move {
         let Some(w) = web_sys::window() else { return };
         let init = web_sys::RequestInit::new();
         init.set_method("POST");
@@ -13,7 +22,7 @@ pub fn logout() {
             let _ = js_sys::Reflect::set(&headers, &"X-XSRF-TOKEN".into(), &t.into());
         }
         init.set_headers(&headers);
-        if let Ok(req) = web_sys::Request::new_with_str_and_init("/api/1/auth/logout", &init) {
+        if let Ok(req) = web_sys::Request::new_with_str_and_init(_path, &init) {
             let _ = wasm_bindgen_futures::JsFuture::from(w.fetch_with_request(&req)).await;
         }
         let _ = w.location().set_href("/");

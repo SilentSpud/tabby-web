@@ -41,14 +41,13 @@ pub fn Duplicates() -> impl IntoView {
         <ErrorLine message=error />
         <Show when=move || result.with(Option::is_some)>
             {move || result.get().map(|(loser, r)| {
-                let (tell_before, tell_after) =
-                    crate::i18n::around(&tr!("admin.duplicates.tell", name = loser.clone()), "token");
+                let tell = tr!("admin.duplicates.tell", name = loser.clone());
                 view! {
                     <div class="alert alert-success">
                         <Fa i=Icon::Check />
                         <div>
                             <div>{tr!("admin.duplicates.merged", name = loser, id = r.survivor_id, configs = r.moved_configs, logins = r.moved_social)}</div>
-                            <div>{tell_before} <span class="mono adm-token">{r.loser_token}</span> {tell_after}</div>
+                            <div>{tell}</div>
                         </div>
                     </div>
                 }

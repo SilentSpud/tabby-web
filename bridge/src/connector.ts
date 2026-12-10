@@ -290,6 +290,13 @@ export class Bridge {
     if (response.status === 503) {
       throw new Error('All connection gateways are unavailable right now')
     }
+    // 403: not logged in (CONNECTION_GATEWAY_REQUIRE_LOGIN); 429: the server's per-user limits. Both explain.
+    if (response.status === 403 || response.status === 429) {
+      const detail = await response.json().then((b: { detail?: unknown }) => b.detail, () => undefined)
+      if (typeof detail === 'string' && detail) {
+        throw new Error(detail)
+      }
+    }
     if (!response.ok) {
       throw new Error(`Couldn't choose a connection gateway (HTTP ${response.status})`)
     }

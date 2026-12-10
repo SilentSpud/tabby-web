@@ -15,7 +15,7 @@ use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use serde_json::Value;
 use tabby_core::config::Settings;
 use tabby_core::db;
-use tabby_core::entities::gateway;
+use tabby_core::entities::{gateway, user};
 use tabby_server::{AppState, build_router};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -121,7 +121,20 @@ fn files(client_ca: &Ca, trusted: &Ca) -> Env {
     Env { _dir: dir, ca_file, cert_file, key_file }
 }
 
+/// The sync token of the one user [`app`] creates, which [`choose`] signs in with.
+const TOKEN: &str = "c0ffee";
+
 async fn app(env: &Env, use_ca: bool, insecure: bool, gateways: &[(&str, u16)]) -> (axum::Router, DatabaseConnection) {
+    app_with(env, use_ca, insecure, gateways, &[]).await
+}
+
+async fn app_with(
+    env: &Env,
+    use_ca: bool,
+    insecure: bool,
+    gateways: &[(&str, u16)],
+    extra: &[(&'static str, &str)],
+) -> (axum::Router, DatabaseConnection) {
     let mut vars = vec![
         ("DATABASE_URL", "sqlite://".to_owned()),
         ("SECRET_KEY", "k".to_owned()),
@@ -134,6 +147,7 @@ async fn app(env: &Env, use_ca: bool, insecure: bool, gateways: &[(&str, u16)]) 
     if insecure {
         vars.push(("CONNECTION_GATEWAY_TLS_INSECURE", "1".to_owned()));
     }
+    vars.extend(extra.iter().map(|(k, v)| (*k, (*v).to_owned())));
     let settings = Settings::from_env(&|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone())).unwrap();
     let conn = db::connect("sqlite::memory:").await.unwrap();
     db::migrate(&conn).await.unwrap();
@@ -150,15 +164,50 @@ async fn app(env: &Env, use_ca: bool, insecure: bool, gateways: &[(&str, u16)]) 
         .await
         .unwrap();
     }
+    let now = tabby_core::util::now();
+    user::ActiveModel {
+        password: Set(tabby_core::util::unusable_password()),
+        is_superuser: Set(false),
+        username: Set("gw-user".into()),
+        first_name: Set(String::new()),
+        last_name: Set(String::new()),
+        email: Set(String::new()),
+        is_staff: Set(false),
+        is_active: Set(true),
+        date_joined: Set(now),
+        created_at: Set(now),
+        modified_at: Set(now),
+        config_sync_token: Set(TOKEN.into()),
+        force_pro: Set(false),
+        ..Default::default()
+    }
+    .insert(&conn)
+    .await
+    .unwrap();
     (build_router(AppState::new(settings, conn.clone())), conn)
 }
 
+/// As the signed-in test user.
 async fn choose(router: &axum::Router) -> (StatusCode, Value) {
-    let req = Request::post("/api/1/gateways/choose").header("host", "localhost").body(Body::empty()).unwrap();
-    let res = router.clone().oneshot(req).await.unwrap();
-    let status = res.status();
+    choose_as(router, Some(TOKEN), None).await.0
+}
+
+async fn choose_as(
+    router: &axum::Router,
+    token: Option<&str>,
+    forwarded_for: Option<&str>,
+) -> ((StatusCode, Value), http::HeaderMap) {
+    let mut req = Request::post("/api/1/gateways/choose").header("host", "localhost");
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    if let Some(ip) = forwarded_for {
+        req = req.header("x-forwarded-for", ip);
+    }
+    let res = router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
     let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    ((status, serde_json::from_slice(&bytes).unwrap()), headers)
 }
 
 async fn received(rx: &mut mpsc::UnboundedReceiver<String>) -> Option<Value> {
@@ -290,4 +339,77 @@ async fn admin_probe_handshakes_without_issuing_a_token() {
     // The same check as choose: an untrusted certificate fails the probe
     let p = probe_gateway(&db, &Actor::cli(), &tabby_core::config::GatewayTls { ca: None, ..tls }, 1).await.unwrap();
     assert!(!p.ok);
+}
+
+#[tokio::test]
+async fn anonymous_callers_need_a_login_unless_turned_off() {
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let (port, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
+    let env = files(&clients, &pki);
+    let (router, _db) = app(&env, true, false, &[("localhost", port)]).await;
+    let ((status, body), _) = choose_as(&router, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["detail"], "Log in to connect through a connection gateway.");
+    assert!(received(&mut rx).await.is_none(), "no token was issued");
+    // A wrong token is anonymous too
+    assert_eq!(choose_as(&router, Some("nope"), None).await.0.0, StatusCode::FORBIDDEN);
+
+    let off = [("CONNECTION_GATEWAY_REQUIRE_LOGIN", "0")];
+    let (router, _db) = app_with(&env, true, false, &[("localhost", port)], &off).await;
+    let ((status, body), _) = choose_as(&router, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(received(&mut rx).await.unwrap()["token"], body["auth_token"]);
+}
+
+async fn limit_default_role(db: &DatabaseConnection, max: u32) {
+    use tabby_core::roles::{self, RoleFields};
+    let fields =
+        RoleFields { name: "Everyone".into(), max_connections: Some(max), is_default: true, ..Default::default() };
+    roles::create(db, fields).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_connection_limit_is_enforced_on_issuing() {
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let (port, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let env = files(&clients, &pki);
+    let (router, db) = app(&env, true, false, &[("localhost", port)]).await;
+    limit_default_role(&db, 2).await;
+    for _ in 0..2 {
+        assert_eq!(choose(&router).await.0, StatusCode::OK);
+        assert!(received(&mut rx).await.is_some());
+    }
+    let ((status, body), headers) = choose_as(&router, Some(TOKEN), None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(body["detail"].as_str().unwrap().starts_with("Connection limit reached: 2 connections"), "{body}");
+    let retry: u64 = headers["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=60).contains(&retry), "{retry}");
+    assert!(received(&mut rx).await.is_none(), "no token past the limit");
+
+    // A failed choose gives its slot back
+    let (router, db) = app(&env, true, false, &[("localhost", closed)]).await;
+    limit_default_role(&db, 1).await;
+    for _ in 0..3 {
+        assert_eq!(choose(&router).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+}
+
+#[tokio::test]
+async fn anonymous_limits_are_per_address() {
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let env = files(&clients, &pki);
+    let off = [("CONNECTION_GATEWAY_REQUIRE_LOGIN", "0")];
+    let (router, _db) = app_with(&env, true, false, &[("localhost", closed)], &off).await;
+    // The rate counts every request, even ones no gateway answered
+    for _ in 0..tabby_core::gateways::limits::RATE_MAX {
+        assert_eq!(choose_as(&router, None, Some("198.51.100.1")).await.0.0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let ((status, body), _) = choose_as(&router, None, Some("198.51.100.1")).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(body["detail"].as_str().unwrap().starts_with("Too many connection requests"), "{body}");
+    assert_eq!(choose_as(&router, None, Some("198.51.100.2")).await.0.0, StatusCode::SERVICE_UNAVAILABLE);
+    // Signed-in users are counted by account, not address
+    assert_eq!(choose_as(&router, Some(TOKEN), Some("198.51.100.1")).await.0.0, StatusCode::SERVICE_UNAVAILABLE);
 }

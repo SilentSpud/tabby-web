@@ -167,7 +167,8 @@ async fn secrets_stay_out_of_the_audit_log() {
     let token = regenerate_token(&db, &Actor::cli(), u.id).await.unwrap();
     assert_ne!(token, u.config_sync_token);
     let stored = user::Entity::find_by_id(u.id).one(&db).await.unwrap().unwrap();
-    assert_eq!(stored.config_sync_token, token);
+    assert_eq!(stored.config_sync_token, util::hash_sync_token(&token), "only the hash is stored");
+    assert_eq!(crate::users::find_by_sync_token(&db, &token).await.unwrap().map(|u| u.id), Some(u.id));
     assert_eq!(stored.custom_connection_gateway_token.as_deref(), Some("tok-123"));
 
     // Explicit null clears, a missing field leaves alone
@@ -207,6 +208,52 @@ async fn delete_removes_what_the_user_owns() {
     let row = rows.iter().find(|r| r.action == "user.delete").unwrap();
     assert!(row.detail.contains("\"dave\"") && row.detail.contains("\"role_grants\":1"));
     assert!(matches!(delete_user(&db, &Actor::cli(), u.id).await, Err(CoreError::NotFound)));
+}
+
+async fn add_session(db: &DatabaseConnection, user_id: i64) {
+    crate::entities::session::ActiveModel {
+        id: Set(util::random_string(32)),
+        data: Set(format!("{{\"_auth_user_id\": \"{user_id}\"}}")),
+        expiry_date: Set(util::now() + chrono::Duration::days(1)),
+        user_id: Set(Some(user_id)),
+    }
+    .insert(db)
+    .await
+    .unwrap();
+}
+
+async fn sessions_of(db: &DatabaseConnection, user_id: i64) -> u64 {
+    use crate::entities::session;
+    session::Entity::find().filter(session::Column::UserId.eq(user_id)).count(db).await.unwrap()
+}
+
+#[tokio::test]
+async fn disabling_deleting_or_merging_ends_sessions() {
+    let db = setup().await;
+    let cli = Actor::cli();
+    let [a, b, c, keep] = [
+        add_user(&db, "a", "").await,
+        add_user(&db, "b", "").await,
+        add_user(&db, "c", "").await,
+        add_user(&db, "keep", "").await,
+    ];
+    for u in [&a, &b, &c, &keep] {
+        add_session(&db, u.id).await;
+        add_session(&db, u.id).await;
+    }
+    // Other changes leave sessions alone
+    update_user(&db, &cli, a.id, UserPatch { force_pro: Some(true), ..Default::default() }).await.unwrap();
+    assert_eq!(sessions_of(&db, a.id).await, 2);
+    update_user(&db, &cli, a.id, UserPatch { is_active: Some(false), ..Default::default() }).await.unwrap();
+    assert_eq!(sessions_of(&db, a.id).await, 0);
+    delete_user(&db, &cli, b.id).await.unwrap();
+    assert_eq!(sessions_of(&db, b.id).await, 0);
+    // A dry run changes nothing
+    merge_users(&db, &cli, c.id, keep.id, true).await.unwrap();
+    assert_eq!(sessions_of(&db, c.id).await, 2);
+    merge_users(&db, &cli, c.id, keep.id, false).await.unwrap();
+    assert_eq!(sessions_of(&db, c.id).await, 0);
+    assert_eq!(sessions_of(&db, keep.id).await, 2);
 }
 
 #[tokio::test]
@@ -317,7 +364,6 @@ async fn merge_moves_everything_to_the_survivor() {
     assert!(audit_rows(&db).await.is_empty());
 
     let report = merge_users(&db, &Actor::cli(), loser.id, survivor.id, false).await.unwrap();
-    assert_eq!(report.loser_sync_token, loser.config_sync_token);
     assert!(report.loser.is_staff, "the report shows the loser's flags");
     assert_eq!(report.configs_moved[0].id, lc1.id);
     assert_eq!(report.configs_moved[0].renamed_to.as_deref(), Some("Default (old)"));
@@ -353,6 +399,51 @@ async fn merging_a_superuser_needs_a_superuser() {
     let survivor = add_user(&db, "root", "").await;
     let r = merge_users(&db, &staff_actor(&admin), loser.id, survivor.id, true).await;
     assert!(matches!(r, Err(CoreError::Forbidden)));
+}
+
+#[tokio::test]
+async fn staff_cannot_act_on_other_staff() {
+    let db = setup().await;
+    let me = add_user(&db, "me", "").await;
+    let me = set_user(&db, &me, |am| am.is_staff = Set(true)).await;
+    let staff = staff_actor(&me);
+    let other = add_user(&db, "other", "").await;
+    let other = set_user(&db, &other, |am| am.is_staff = Set(true)).await;
+    add_social(&db, other.id, "github", "1").await;
+    add_social(&db, other.id, "gitlab", "2").await;
+    let cfg = add_config(&db, other.id, "theirs").await;
+    let plain = add_user(&db, "plain", "").await;
+    let power = role(&db, "Power", None).await;
+    let forbidden = |r: crate::CoreResult<()>| matches!(r, Err(CoreError::Forbidden));
+    let audited = audit_rows(&db).await.len();
+
+    let gateway = UserPatch { custom_connection_gateway: Some(Some("wss://evil".into())), ..Default::default() };
+    assert!(forbidden(update_user(&db, &staff, other.id, gateway.clone()).await.map(|_| ())));
+    let deactivate = UserPatch { is_active: Some(false), ..Default::default() };
+    assert!(forbidden(update_user(&db, &staff, other.id, deactivate).await.map(|_| ())));
+    assert!(forbidden(regenerate_token(&db, &staff, other.id).await.map(|_| ())));
+    assert!(forbidden(delete_user(&db, &staff, other.id).await));
+    let link = list_social(&db, other.id).await.unwrap()[0].id;
+    assert!(forbidden(unlink_social(&db, &staff, other.id, link).await));
+    assert!(forbidden(delete_config(&db, &staff, cfg.id).await));
+    assert!(forbidden(grant_role(&db, &staff, other.id, power.id).await.map(|_| ())));
+    assert!(forbidden(revoke_role(&db, &staff, other.id, power.id).await.map(|_| ())));
+    // Either side of a merge being staff is enough
+    assert!(forbidden(merge_users(&db, &staff, other.id, plain.id, true).await.map(|_| ())));
+    assert!(forbidden(merge_users(&db, &staff, plain.id, other.id, true).await.map(|_| ())));
+    assert!(forbidden(merge_users(&db, &staff, plain.id, me.id, true).await.map(|_| ())));
+    assert_eq!(audit_rows(&db).await.len(), audited);
+
+    // Their own account and plain users stay within reach
+    update_user(&db, &staff, me.id, gateway.clone()).await.unwrap();
+    regenerate_token(&db, &staff, me.id).await.unwrap();
+    update_user(&db, &staff, plain.id, gateway).await.unwrap();
+    assert!(grant_role(&db, &staff, plain.id, power.id).await.unwrap());
+    // A superuser may do all of it
+    let root = Actor { id: None, kind: ActorKind::Web, is_superuser: true };
+    regenerate_token(&db, &root, other.id).await.unwrap();
+    assert!(grant_role(&db, &root, other.id, power.id).await.unwrap());
+    delete_user(&db, &root, other.id).await.unwrap();
 }
 
 #[tokio::test]
@@ -572,17 +663,21 @@ async fn probing_a_dead_gateway_is_a_result_and_audited() {
     assert!(matches!(probe_gateway(&db, &Actor::cli(), &tls, g.id + 1).await, Err(CoreError::NotFound)));
 }
 
-/// m0005 rolls back and forward, and the email index holds on the dialect. Safe to repeat on one database.
+/// m0005 and everything after it roll back and forward, and the email index holds on the dialect. Safe to repeat
+/// on one database.
 async fn schema_round_trip(url: &str) {
     use tabby_migration::{Migrator, MigratorTrait, SchemaManager};
     let db = db::connect(url).await.unwrap();
     db::migrate(&db).await.unwrap();
     let has_audit = || async { SchemaManager::new(&db).has_table("tabby_admin_audit").await.unwrap() };
-    assert!(has_audit().await, "{url}");
-    Migrator::down(&db, Some(1)).await.unwrap();
+    let has_session_user = || async { SchemaManager::new(&db).has_column("tabby_session", "user_id").await.unwrap() };
+    assert!(has_audit().await && has_session_user().await, "{url}");
+    let since_m0005 = u32::try_from(Migrator::migrations().len() - 4).unwrap();
+    Migrator::down(&db, Some(since_m0005)).await.unwrap();
     assert!(!has_audit().await, "{url}: m0005 down drops the table");
+    assert!(!has_session_user().await, "{url}: m0006 down drops the column");
     Migrator::up(&db, None).await.unwrap();
-    assert!(has_audit().await, "{url}: and up brings it back");
+    assert!(has_audit().await && has_session_user().await, "{url}: and up brings them back");
 
     let n = util::random_string(8).to_lowercase();
     if let Err(e) = create_email_index(&db, &Actor::cli()).await {
@@ -606,7 +701,78 @@ async fn schema_round_trip_on_sqlite() {
 #[tokio::test]
 async fn schema_round_trip_on_other_dialects() {
     let Ok(urls) = std::env::var("TABBY_TEST_ADMIN_DATABASES") else { return };
+    // One test for both: run side by side, one would see the other's half-migrated database
     for url in urls.split(',').map(str::trim).filter(|u| !u.is_empty()) {
         schema_round_trip(url).await;
+        migrations_backfill(url).await;
     }
+}
+
+/// What the migrations after m0005 do to existing rows (sessions, sync tokens, provider tokens). Rolls back to m0005 first, so safe on a used database.
+async fn migrations_backfill(url: &str) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    use tabby_migration::{Migrator, MigratorTrait};
+    let db = db::connect(url).await.unwrap();
+    db::migrate(&db).await.unwrap();
+    let since_m0006 = u32::try_from(Migrator::migrations().len() - 5).unwrap();
+    Migrator::down(&db, Some(since_m0006)).await.unwrap();
+
+    let n = util::random_string(8).to_lowercase();
+    // Whole seconds: MariaDB's TIMESTAMP keeps no fraction
+    let now = chrono::DateTime::from_timestamp(util::now().timestamp(), 0).unwrap();
+    let two_weeks = now + chrono::Duration::days(14);
+    let soon = now + chrono::Duration::minutes(10);
+    for (id, data, expiry) in [
+        (format!("bf-{n}-user"), r#"{"_auth_user_id": "42"}"#, two_weeks),
+        (format!("bf-{n}-pending"), r#"{"oauth:github": {"state": "x"}}"#, two_weeks),
+        (format!("bf-{n}-soon"), "{}", soon),
+    ] {
+        let insert = Query::insert()
+            .into_table(Alias::new("tabby_session"))
+            .columns([Alias::new("id"), Alias::new("data"), Alias::new("expiry_date")])
+            .values_panic([id.into(), data.into(), expiry.into()])
+            .to_owned();
+        db.execute(&insert).await.unwrap();
+    }
+    // A plaintext token, as Django wrote them, and one already hashed
+    let plain = add_user(&db, &format!("bf-plain-{n}"), "").await;
+    let token = plain.config_sync_token.clone();
+    let hashed = add_user(&db, &format!("bf-hashed-{n}"), "").await;
+    let kept = format!("kept-{n}");
+    let hashed = set_user(&db, &hashed, |am| am.config_sync_token = Set(util::hash_sync_token(&kept))).await;
+    let links = [
+        add_social(&db, plain.id, "github", &format!("bf-{n}")).await,
+        add_social(&db, plain.id, "oidc", &format!("bf-{n}")).await,
+    ];
+    Migrator::up(&db, None).await.unwrap();
+    for (link, has_token) in links.iter().zip([true, false]) {
+        let row = social_auth::Entity::find_by_id(link.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(row.extra().contains_key("access_token"), has_token, "{url}: {}", link.provider);
+    }
+    let reload = |id: i64| {
+        let db = db.clone();
+        async move { user::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().config_sync_token }
+    };
+    assert_eq!(reload(plain.id).await, util::hash_sync_token(&token), "{url}");
+    assert_eq!(reload(hashed.id).await, util::hash_sync_token(&kept), "{url}: hashed once only");
+    assert_eq!(crate::users::find_by_sync_token(&db, &token).await.unwrap().map(|u| u.id), Some(plain.id), "{url}");
+
+    use crate::entities::session;
+    let row = |id: String| {
+        let db = db.clone();
+        async move { session::Entity::find_by_id(id).one(&db).await.unwrap().unwrap() }
+    };
+    let user = row(format!("bf-{n}-user")).await;
+    assert_eq!((user.user_id, user.expiry_date), (Some(42), two_weeks), "{url}");
+    let pending = row(format!("bf-{n}-pending")).await;
+    assert_eq!(pending.user_id, None, "{url}");
+    assert!(pending.expiry_date <= util::now() + chrono::Duration::hours(1), "{url}: {}", pending.expiry_date);
+    assert_eq!(row(format!("bf-{n}-soon")).await.expiry_date, soon, "{url}");
+    session::Entity::delete_many().filter(session::Column::Id.starts_with(format!("bf-{n}-"))).exec(&db).await.unwrap();
+}
+
+#[tokio::test]
+async fn migrations_backfill_on_sqlite() {
+    migrations_backfill("sqlite::memory:").await;
 }

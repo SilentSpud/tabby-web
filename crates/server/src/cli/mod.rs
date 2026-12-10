@@ -58,7 +58,8 @@ async fn serve(settings: Settings, migrate: bool) -> anyhow::Result<()> {
     roles::startup(&conn, &settings).await;
     let cleanup = conn.clone();
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        // Often enough that a login nobody finished is gone within the half hour after its hour is up
+        let mut tick = tokio::time::interval(Duration::from_secs(1800));
         loop {
             tick.tick().await;
             if let Err(e) = session::delete_expired(&cleanup).await {

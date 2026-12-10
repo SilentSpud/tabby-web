@@ -32,6 +32,16 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 - **`/demo` is gone.** It booted upstream's newest Tabby from `api.tabby.sh`; it now returns 404, and `add-version`
   no longer downloads `tabby-web-demo`. `/go/privacy-policy` and `/go/terms-of-use` (the hosted tabby.sh service's)
   are gone too.
+- **Shared gateways need a login.** `POST /api/1/gateways/choose` refuses anonymous callers unless
+  `CONNECTION_GATEWAY_REQUIRE_LOGIN=0`, and limits how many tokens each user (or, anonymously, each IP) gets: 20
+  requests a minute, and no more tokens per minute than the user's connection limit. Open connections are still
+  only counted in the page; the gateway protocol gives the server no way to see them
+  ([details](DEPLOYMENT.md#gateway-access-and-limits)).
+- **Sync tokens are stored hashed.** `app_user.config_sync_token` holds `sha256:<hex>` of the token (m0007 hashes
+  the existing ones, which keep working). Settings and the admin zone show a token only once, when it's
+  generated, and `GET /api/1/user` returns `config_sync_token` as an empty string. A rollback to Django leaves
+  desktop apps unable to sync until users copy the value Django shows (see
+  [Rollback](DEPLOYMENT.md#rollback)).
 - **Connection limits are roles.** They're seeded on first start from `GITHUB_ELIGIBLE_SPONSORSHIPS` and
   `GITHUB_SPONSORS_MIN_PAYMENT`, which are ignored afterwards; `force_pro` users get the "Unlimited" role. Manage
   roles in the admin zone or with `tabby role`.
@@ -78,6 +88,8 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
   (`graph.windows.net`).
 - OIDC, Azure AD and Auth0 logins store the user's groups (`SOCIAL_AUTH_OIDC_GROUPS_CLAIM`,
   `SOCIAL_AUTH_AUTH0_GROUPS_CLAIM`) for group-based roles; LDAP groups come through an OIDC provider.
+- Logins no longer keep provider credentials nothing uses: refresh and ID tokens, and access tokens other than
+  GitHub's (the sponsor check needs that one). m0008 removes them from existing `extra_data`.
 - A login's `next` must be a local path or a URL on this host, `FRONTEND_URL` or `BACKEND_URL`; payloads such as
   `/\evil` and `https:evil` fall back to the default (B3).
 
@@ -132,5 +144,5 @@ gateways, Tabby versions, and the audit log. It accepts a browser session only, 
 
 ### Rollback
 
-The new migrations only add tables and indexes, so the previous Django image still runs on the same database for
-one release. See [Rollback](DEPLOYMENT.md#rollback).
+The new migrations add tables, columns and indexes, and hash sync tokens in place, so the previous Django image
+still runs on the same database for one release, with desktop apps needing their token copied again. See [Rollback](DEPLOYMENT.md#rollback).

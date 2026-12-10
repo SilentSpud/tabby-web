@@ -123,8 +123,6 @@ pub struct MergeReport {
     /// Names of the roles the loser held by hand and the survivor now does; ones it already had are dropped.
     pub role_grants_moved: Vec<String>,
     pub survivor_active_config: Option<i64>,
-    /// Shown so the admin can tell the loser's owner which desktop app stops syncing; never audited.
-    pub loser_sync_token: String,
 }
 
 /// Moves the loser's configs and social links to the survivor and deletes the loser. The survivor keeps its own
@@ -145,7 +143,8 @@ pub async fn merge_users(
     let txn = db.begin().await?;
     let loser = load(&txn, loser_id).await?;
     let survivor = load(&txn, survivor_id).await?;
-    if loser.is_superuser || survivor.is_superuser {
+    // No self exemption: merging into a staff account hands the loser's logins its access
+    if [&loser, &survivor].iter().any(|u| u.is_staff || u.is_superuser) {
         actor.require_superuser()?;
     }
     let mut before = summaries(&txn, vec![loser.clone(), survivor.clone()]).await?;
@@ -235,6 +234,7 @@ pub async fn merge_users(
         .exec(&txn)
         .await?;
     user::Entity::delete_by_id(loser_id).exec(&txn).await?;
+    crate::users::end_sessions(&txn, loser_id).await?;
     audit::record(
         &txn,
         actor,
@@ -260,7 +260,6 @@ pub async fn merge_users(
         social_links_moved,
         role_grants_moved,
         survivor_active_config,
-        loser_sync_token: loser.config_sync_token,
     };
     // A dry run does all the work, so it fails exactly where the real merge would, then throws it away
     if dry_run {

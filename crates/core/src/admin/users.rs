@@ -255,9 +255,11 @@ fn check_text(field: &str, value: &Option<String>) -> CoreResult<()> {
     }
 }
 
-/// A superuser's account can only be changed by another superuser.
-fn guard_target(actor: &Actor, target: &user::Model) -> CoreResult<()> {
-    if target.is_superuser { actor.require_superuser() } else { Ok(()) }
+/// Staff and superuser accounts can only be changed by a superuser, so plain staff can't act on each other.
+/// Their own account is theirs to manage; the self-demotion and self-delete checks still apply.
+pub(super) fn guard_target(actor: &Actor, target: &user::Model) -> CoreResult<()> {
+    let privileged = target.is_staff || target.is_superuser;
+    if privileged && actor.id != Some(target.id) { actor.require_superuser() } else { Ok(()) }
 }
 
 pub async fn update_user(db: &DatabaseConnection, actor: &Actor, id: i64, patch: UserPatch) -> CoreResult<UserSummary> {
@@ -316,6 +318,10 @@ pub async fn update_user(db: &DatabaseConnection, actor: &Actor, id: i64, patch:
     } else {
         am.modified_at = Set(util::now());
         let updated = am.update(&txn).await?;
+        // A disabled account is refused at every request anyway; this drops the rows with it
+        if !updated.is_active && u.is_active {
+            crate::users::end_sessions(&txn, id).await?;
+        }
         audit::record(&txn, actor, "user.update", "user", Some(id.to_string()), Value::Object(detail)).await?;
         updated
     };
@@ -329,7 +335,7 @@ pub async fn regenerate_token(db: &DatabaseConnection, actor: &Actor, id: i64) -
     let txn = db.begin().await?;
     let u = load(&txn, id).await?;
     guard_target(actor, &u)?;
-    let token = crate::users::regenerate_sync_token(&txn, u).await?.config_sync_token;
+    let (_, token) = crate::users::regenerate_sync_token(&txn, u).await?;
     audit::record(&txn, actor, "user.regenerate_token", "user", Some(id.to_string()), json!({})).await?;
     txn.commit().await?;
     Ok(token)
@@ -355,6 +361,7 @@ pub async fn delete_user(db: &DatabaseConnection, actor: &Actor, id: i64) -> Cor
     let social =
         social_auth::Entity::delete_many().filter(social_auth::Column::UserId.eq(id)).exec(&txn).await?.rows_affected;
     user::Entity::delete_by_id(id).exec(&txn).await?;
+    crate::users::end_sessions(&txn, id).await?;
     audit::record(
         &txn,
         actor,
