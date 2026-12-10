@@ -61,6 +61,20 @@ describe('gateway socket', () => {
     expect(rec.connected).toBe(1)
   })
 
+  test("opens the server's relay as a WebSocket on the API's origin, with the ticket", async () => {
+    const relay: Route = call => call.url.endsWith('/api/1/gateways/choose')
+      ? { status: 200, body: { url: '/api/1/gateways/connect', auth_token: 'ticket' } }
+      : { status: 404 }
+    await openSocket(relay)
+    expect(FakeWebSocket.last().url).toBe('ws://localhost/api/1/gateways/connect')
+    handshake(FakeWebSocket.last())
+    expect(FakeWebSocket.last().serviceMessages()[0]).toEqual({ _: 'hello', version: 1, auth_token: 'ticket' })
+
+    FakeWebSocket.instances = []
+    await openSocket(relay, { apiBase: 'https://api.example' })
+    expect(FakeWebSocket.last().url).toBe('wss://api.example/api/1/gateways/connect')
+  })
+
   test('uses a custom gateway without asking the server', async () => {
     const { http } = await openSocket(chooseOk, { gateway: { url: 'wss://mine', authToken: 'mine-token' } })
     expect(http.calls).toHaveLength(0)

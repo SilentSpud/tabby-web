@@ -1,4 +1,5 @@
-//! `POST /api/1/gateways/choose` against in-process mTLS gateways (B4, B13).
+//! `POST /api/1/gateways/choose` against in-process mTLS gateways (B4, B13), and the relay at
+//! `/api/1/gateways/connect`.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -219,24 +220,27 @@ async fn received(rx: &mut mpsc::UnboundedReceiver<String>) -> Option<Value> {
 }
 
 #[tokio::test]
-async fn hands_out_a_token_the_gateway_received() {
+async fn hands_out_a_relay_ticket_and_keeps_the_token() {
     let (pki, clients) = (ca("gateway CA"), ca("client CA"));
     let (port, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
     let env = files(&clients, &pki);
     let (router, _db) = app(&env, true, false, &[("localhost", port)]).await;
     let (status, body) = choose(&router).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let token = body["auth_token"].as_str().unwrap();
-    assert_eq!(token.len(), 64);
-    assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
-    assert_eq!(body["url"], "wss://localhost:1234/");
+    let ticket = body["auth_token"].as_str().unwrap();
+    assert_eq!(ticket.len(), 64);
+    assert!(ticket.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(body["url"], "/api/1/gateways/connect");
     assert_eq!(
-        (body["host"].clone(), body["port"].clone(), body["admin_port"].clone()),
-        ("localhost".into(), 1234.into(), port.into())
+        (body["host"].clone(), body["port"].clone(), body["secure"].clone()),
+        ("localhost".into(), 1234.into(), true.into())
     );
-    assert_eq!((body["enabled"].clone(), body["secure"].clone()), (true.into(), true.into()));
+    assert!(body.get("admin_port").is_none());
     let msg = received(&mut rx).await.expect("gateway got nothing");
-    assert_eq!(msg, serde_json::json!({ "_": "authorize-client", "token": token }));
+    assert_eq!(msg["_"], "authorize-client");
+    let token = msg["token"].as_str().unwrap();
+    assert_eq!(token.len(), 64);
+    assert_ne!(token, ticket, "the gateway token stays on the server");
 }
 
 #[tokio::test]
@@ -275,7 +279,7 @@ async fn b4_insecure_escape_hatch_keeps_old_setups_working() {
     let (router, _db) = app(&env, false, true, &[("127.0.0.1", port)]).await;
     let (status, body) = choose(&router).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(received(&mut rx).await.unwrap()["token"], body["auth_token"]);
+    assert!(received(&mut rx).await.is_some());
 }
 
 #[tokio::test]
@@ -304,8 +308,8 @@ async fn b13_a_silent_gateway_moves_on_to_the_next() {
         app(&env, true, false, &[("localhost", hung), ("localhost", closed), ("localhost", good)]).await;
     let (status, body) = choose(&router).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["admin_port"], good);
-    assert_eq!(received(&mut rx).await.unwrap()["token"], body["auth_token"]);
+    assert_eq!(body["id"], 3, "the gateway that answered");
+    assert!(received(&mut rx).await.is_some());
 }
 
 #[tokio::test]
@@ -358,7 +362,7 @@ async fn anonymous_callers_need_a_login_unless_turned_off() {
     let (router, _db) = app_with(&env, true, false, &[("localhost", port)], &off).await;
     let ((status, body), _) = choose_as(&router, None, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(received(&mut rx).await.unwrap()["token"], body["auth_token"]);
+    assert!(received(&mut rx).await.is_some());
 }
 
 async fn limit_default_role(db: &DatabaseConnection, max: u32) {
@@ -369,7 +373,7 @@ async fn limit_default_role(db: &DatabaseConnection, max: u32) {
 }
 
 #[tokio::test]
-async fn the_connection_limit_is_enforced_on_issuing() {
+async fn unused_tickets_hold_their_slots_and_failures_give_them_back() {
     let (pki, clients) = (ca("gateway CA"), ca("client CA"));
     let (port, mut rx) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
     let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
@@ -382,9 +386,8 @@ async fn the_connection_limit_is_enforced_on_issuing() {
     }
     let ((status, body), headers) = choose_as(&router, Some(TOKEN), None).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(body["detail"].as_str().unwrap().starts_with("Connection limit reached: 2 connections"), "{body}");
-    let retry: u64 = headers["retry-after"].to_str().unwrap().parse().unwrap();
-    assert!((1..=60).contains(&retry), "{retry}");
+    assert_eq!(body["detail"], "Connection limit reached: 2 connections are already open. Close one to open another.");
+    assert!(headers.get("retry-after").is_none(), "only closing a connection helps");
     assert!(received(&mut rx).await.is_none(), "no token past the limit");
 
     // A failed choose gives its slot back
@@ -393,6 +396,180 @@ async fn the_connection_limit_is_enforced_on_issuing() {
     for _ in 0..3 {
         assert_eq!(choose(&router).await.0, StatusCode::SERVICE_UNAVAILABLE);
     }
+}
+
+/// A gateway's public port, without TLS: the handshake `hello` → `hello` + token → `ready` → `connect` →
+/// `connected`, then echoes binary frames. Reports the token it was given and when a connection ends.
+async fn public_gateway() -> (u16, mpsc::UnboundedReceiver<String>) {
+    use futures::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else { return };
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else { return };
+                ws.send(Message::text(r#"{"_":"hello","version":1}"#)).await.unwrap();
+                while let Some(Ok(msg)) = ws.next().await {
+                    match msg {
+                        Message::Text(text) => {
+                            let v: Value = serde_json::from_str(&text).unwrap();
+                            match v["_"].as_str().unwrap() {
+                                "hello" => {
+                                    let _ = tx.send(format!("token {}", v["auth_token"].as_str().unwrap()));
+                                    ws.send(Message::text(r#"{"_":"ready"}"#)).await.unwrap();
+                                }
+                                "connect" => {
+                                    let _ = tx.send(format!("connect {}:{}", v["host"].as_str().unwrap(), v["port"]));
+                                    ws.send(Message::text(r#"{"_":"connected"}"#)).await.unwrap();
+                                }
+                                other => panic!("unexpected {other}"),
+                            }
+                        }
+                        Message::Binary(data) => ws.send(Message::Binary(data)).await.unwrap(),
+                        _ => {}
+                    }
+                }
+                let _ = tx.send("closed".to_owned());
+            });
+        }
+    });
+    (port, rx)
+}
+
+type Client = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+async fn open_relay(addr: std::net::SocketAddr) -> Client {
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let url = format!("ws://{addr}/api/1/gateways/connect");
+    tokio_tungstenite::client_async(url, tcp).await.unwrap().0
+}
+
+async fn next_json(ws: &mut Client) -> Value {
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap();
+        if let tokio_tungstenite::tungstenite::Message::Text(text) = msg {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+async fn send_json(ws: &mut Client, v: Value) {
+    use futures::SinkExt;
+    ws.send(tokio_tungstenite::tungstenite::Message::text(v.to_string())).await.unwrap();
+}
+
+async fn next_line(rx: &mut mpsc::UnboundedReceiver<String>) -> String {
+    tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn the_relay_counts_open_connections() {
+    use futures::SinkExt;
+    use sea_orm::EntityTrait;
+    use tokio_tungstenite::tungstenite::Message;
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let (admin, mut issued) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
+    let (public, mut seen) = public_gateway().await;
+    let env = files(&clients, &pki);
+    let (router, db) = app(&env, true, false, &[("localhost", admin)]).await;
+    let mut gw: gateway::ActiveModel = gateway::Entity::find_by_id(1).one(&db).await.unwrap().unwrap().into();
+    gw.port = Set(i32::from(public));
+    gw.secure = Set(false);
+    gw.update(&db).await.unwrap();
+    limit_default_role(&db, 1).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, router.clone()).into_future());
+
+    let (status, body) = choose(&router).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ticket = body["auth_token"].as_str().unwrap().to_owned();
+    let token = received(&mut issued).await.unwrap()["token"].as_str().unwrap().to_owned();
+
+    // The bridge's side of the handshake, unchanged: the relay plays the gateway's part up to `ready`
+    let mut ws = open_relay(addr).await;
+    assert_eq!(next_json(&mut ws).await["_"], "hello");
+    send_json(&mut ws, serde_json::json!({ "_": "hello", "version": 1, "auth_token": ticket })).await;
+    assert_eq!(next_json(&mut ws).await["_"], "ready");
+    assert_eq!(next_line(&mut seen).await, format!("token {token}"), "the gateway got the real token");
+    send_json(&mut ws, serde_json::json!({ "_": "connect", "host": "example.org", "port": 22 })).await;
+    assert_eq!(next_json(&mut ws).await["_"], "connected");
+    assert_eq!(next_line(&mut seen).await, "connect example.org:22");
+    ws.send(Message::Binary(vec![1, 2, 3].into())).await.unwrap();
+    let echoed = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(echoed, Message::Binary(vec![1, 2, 3].into()));
+
+    // Open for as long as it likes, it holds the one slot
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let ((status, body), _) = choose_as(&router, Some(TOKEN), None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert!(body["detail"].as_str().unwrap().starts_with("Connection limit reached: 1 connection is"), "{body}");
+
+    // A ticket opens one connection
+    let mut again = open_relay(addr).await;
+    assert_eq!(next_json(&mut again).await["_"], "hello");
+    send_json(&mut again, serde_json::json!({ "_": "hello", "version": 1, "auth_token": ticket })).await;
+    let refused = next_json(&mut again).await;
+    assert_eq!(
+        refused,
+        serde_json::json!({ "_": "error", "details": "This connection request expired. Try connecting again." })
+    );
+
+    // Closing it frees the slot
+    ws.close(None).await.unwrap();
+    assert_eq!(next_line(&mut seen).await, "closed");
+    let mut freed = false;
+    for _ in 0..50 {
+        if choose(&router).await.0 == StatusCode::OK {
+            freed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(freed, "the slot came back when the connection closed");
+}
+
+#[tokio::test]
+async fn the_relay_reports_an_unreachable_gateway() {
+    use sea_orm::EntityTrait;
+    let (pki, clients) = (ca("gateway CA"), ca("client CA"));
+    let (admin, _issued) = gateway(&pki, &["localhost"], &clients, Behaviour::Answer).await;
+    // Nothing listens on the public port
+    let public = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let env = files(&clients, &pki);
+    let (router, db) = app(&env, true, false, &[("localhost", admin)]).await;
+    let mut gw: gateway::ActiveModel = gateway::Entity::find_by_id(1).one(&db).await.unwrap().unwrap().into();
+    gw.port = Set(i32::from(public));
+    gw.secure = Set(false);
+    gw.update(&db).await.unwrap();
+    limit_default_role(&db, 1).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, router.clone()).into_future());
+
+    let ticket = choose(&router).await.1["auth_token"].as_str().unwrap().to_owned();
+    let mut ws = open_relay(addr).await;
+    assert_eq!(next_json(&mut ws).await["_"], "hello");
+    send_json(&mut ws, serde_json::json!({ "_": "hello", "version": 1, "auth_token": ticket })).await;
+    let refused = next_json(&mut ws).await;
+    assert_eq!(
+        refused,
+        serde_json::json!({ "_": "error", "details": "The connection gateway is unavailable right now." })
+    );
+    // Its slot is free again
+    let mut freed = false;
+    for _ in 0..50 {
+        if choose(&router).await.0 == StatusCode::OK {
+            freed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(freed);
 }
 
 #[tokio::test]

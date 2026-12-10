@@ -20,22 +20,39 @@ use crate::entities::gateway;
 use crate::{CoreError, CoreResult};
 
 pub mod limits;
+pub mod relay;
 
 pub const NO_GATEWAYS: &str = "No connection gateways available.";
 /// Python had no timeout, so one silent gateway hung the request (B13).
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A gateway that accepted a client token.
-#[derive(Clone, Debug)]
+/// A gateway that accepted a client token. The token stays on this server: the relay uses it.
+#[derive(Clone)]
 pub struct Chosen {
     pub gateway: gateway::Model,
     pub auth_token: String,
 }
 
+impl std::fmt::Debug for Chosen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Chosen").field("gateway", &self.gateway).finish_non_exhaustive()
+    }
+}
+
+/// What the relay's connection to a gateway runs over: TCP, or TLS for a `secure` one.
+pub trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
+
+pub type ClientStream = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
+pub use tokio_tungstenite::tungstenite::Message as ClientMessage;
+
 impl Chosen {
-    /// The URL the browser connects to, as Django's serializer built it.
+    /// The gateway's public URL, as Django's serializer built it.
     pub fn url(&self) -> String {
-        let g = &self.gateway;
+        Self::url_of(&self.gateway)
+    }
+
+    fn url_of(g: &gateway::Model) -> String {
         format!("{}://{}:{}/", if g.secure { "wss" } else { "ws" }, host_for_url(&g.host), g.port)
     }
 }
@@ -75,39 +92,67 @@ pub fn startup_warnings(tls: &GatewayTls) -> Vec<String> {
     out
 }
 
-/// Opens admin connections to gateways with the configured client certificate.
+/// Opens admin connections to gateways with the configured client certificate, and the relay's client
+/// connections to their public ports.
 #[derive(Clone)]
 pub struct GatewayClient {
     tls: Arc<ClientConfig>,
+    /// The public port is what browsers used to reach, so its certificate may come from a public CA even when
+    /// the admin port's comes from `CONNECTION_GATEWAY_AUTH_CA`: both are trusted, and no client certificate.
+    public_tls: Arc<ClientConfig>,
     timeout: Duration,
 }
 
 impl GatewayClient {
     /// Verifies against `CONNECTION_GATEWAY_AUTH_CA` if set, else the system roots, with hostname checks (B4).
     pub fn new(settings: &GatewayTls) -> anyhow::Result<Self> {
-        let builder = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions()?;
-        let builder = if settings.insecure {
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(AcceptAny(provider().signature_verification_algorithms)))
-        } else if let Some(ca) = &settings.ca {
-            let mut roots = RootCertStore::empty();
-            for cert in CertificateDer::pem_file_iter(ca)? {
-                roots.add(cert?)?;
+        let ca = match &settings.ca {
+            Some(path) => {
+                let mut certs = vec![];
+                for cert in CertificateDer::pem_file_iter(path)? {
+                    certs.push(cert?);
+                }
+                anyhow::ensure!(!certs.is_empty(), "{} holds no certificate", path.display());
+                Some(certs)
             }
-            anyhow::ensure!(!roots.is_empty(), "{} holds no certificate", ca.display());
-            builder.with_root_certificates(roots)
+            None => None,
+        };
+        let builder = || -> anyhow::Result<_> {
+            Ok(ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions()?)
+        };
+        let any = || Arc::new(AcceptAny(provider().signature_verification_algorithms));
+        let admin = if settings.insecure {
+            builder()?.dangerous().with_custom_certificate_verifier(any())
+        } else if let Some(ca) = &ca {
+            let mut roots = RootCertStore::empty();
+            for cert in ca {
+                roots.add(cert.clone())?;
+            }
+            builder()?.with_root_certificates(roots)
         } else {
-            builder.with_root_certificates(NATIVE_ROOTS.clone())
+            builder()?.with_root_certificates(NATIVE_ROOTS.clone())
         };
         let config = match (&settings.certificate, &settings.key) {
             (Some(cert), Some(key)) => {
                 let chain = CertificateDer::pem_file_iter(cert)?.collect::<Result<Vec<_>, _>>()?;
-                builder.with_client_auth_cert(chain, PrivateKeyDer::from_pem_file(key)?)?
+                admin.with_client_auth_cert(chain, PrivateKeyDer::from_pem_file(key)?)?
             }
-            _ => builder.with_no_client_auth(),
+            _ => admin.with_no_client_auth(),
         };
-        Ok(GatewayClient { tls: Arc::new(config), timeout: TIMEOUT })
+        let public = if settings.insecure {
+            builder()?.dangerous().with_custom_certificate_verifier(any())
+        } else {
+            let mut roots = (*NATIVE_ROOTS.clone()).clone();
+            for cert in ca.iter().flatten() {
+                roots.add(cert.clone())?;
+            }
+            builder()?.with_root_certificates(roots)
+        };
+        Ok(GatewayClient {
+            tls: Arc::new(config),
+            public_tls: Arc::new(public.with_no_client_auth()),
+            timeout: TIMEOUT,
+        })
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -121,6 +166,26 @@ impl GatewayClient {
         let message = serde_json::json!({ "_": "authorize-client", "token": token }).to_string();
         self.session(gw, Some(message)).await?;
         Ok(token)
+    }
+
+    /// Opens a client connection to the gateway's public port, as the browser used to, for the relay.
+    pub async fn connect_client(&self, gw: &gateway::Model) -> anyhow::Result<ClientStream> {
+        let port = u16::try_from(gw.port)?;
+        let connect = async {
+            let tcp = TcpStream::connect((gw.host.as_str(), port)).await?;
+            let _ = tcp.set_nodelay(true);
+            let io: Box<dyn Io> = if gw.secure {
+                let name = ServerName::try_from(gw.host.trim_start_matches('[').trim_end_matches(']').to_owned())?;
+                Box::new(TlsConnector::from(self.public_tls.clone()).connect(name, tcp).await?)
+            } else {
+                Box::new(tcp)
+            };
+            let (ws, _) = tokio_tungstenite::client_async(Chosen::url_of(gw), io).await?;
+            anyhow::Ok(ws)
+        };
+        tokio::time::timeout(self.timeout, connect)
+            .await
+            .map_err(|_| anyhow::anyhow!("no answer within {:?}", self.timeout))?
     }
 
     /// TLS and websocket handshake only, no token issued: for the admin zone's probe.

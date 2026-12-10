@@ -15,7 +15,7 @@ tabby-core = { path = "crates/core" }
 tabby-migration = { path = "crates/migration" }
 
 anyhow = "1.0.100"
-axum = { version = "0.8.9", features = ["macros"] }
+axum = { version = "0.8.9", features = ["macros", "ws"] }
 base64 = "0.22.1"
 bytes = "1.11.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }

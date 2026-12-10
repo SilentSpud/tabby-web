@@ -32,11 +32,12 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 - **`/demo` is gone.** It booted upstream's newest Tabby from `api.tabby.sh`; it now returns 404, and `add-version`
   no longer downloads `tabby-web-demo`. `/go/privacy-policy` and `/go/terms-of-use` (the hosted tabby.sh service's)
   are gone too.
-- **Shared gateways need a login.** `POST /api/1/gateways/choose` refuses anonymous callers unless
-  `CONNECTION_GATEWAY_REQUIRE_LOGIN=0`, and limits how many tokens each user (or, anonymously, each IP) gets: 20
-  requests a minute, and no more tokens per minute than the user's connection limit. Open connections are still
-  only counted in the page; the gateway protocol gives the server no way to see them
-  ([details](DEPLOYMENT.md#gateway-access-and-limits)).
+- **Shared gateways go through a relay on the server, and need a login.** The browser no longer gets a gateway
+  token: `POST /api/1/gateways/choose` answers with a one-time ticket for `/api/1/gateways/connect`, a WebSocket
+  the server relays to the gateway. So the server counts each user's open connections and enforces the connection
+  limit itself, which a modified page can't get around, along with 20 requests a minute. Anonymous callers are
+  refused unless `CONNECTION_GATEWAY_REQUIRE_LOGIN=0`. The server now has to reach the gateways' public ports,
+  and the reverse proxy has to pass WebSocket upgrades ([details](DEPLOYMENT.md#gateway-access-and-limits)).
 - **Sync tokens are stored hashed.** `app_user.config_sync_token` holds `sha256:<hex>` of the token (m0007 hashes
   the existing ones, which keep working). Settings and the admin zone show a token only once, when it's
   generated, and `GET /api/1/user` returns `config_sync_token` as an empty string. A rollback to Django leaves

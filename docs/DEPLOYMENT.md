@@ -169,6 +169,8 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        # Relayed SSH and Telnet connections can sit idle for a long time
+        proxy_read_timeout 1h;
     }
 }
 ```
@@ -227,9 +229,10 @@ style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-s
 frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ```
 
-The page opens the WebSockets to the connection gateways, and users can enter their own gateway, so
-`connect-src` allows any `ws:`/`wss:` URL by default. If users only use the gateways you register, list them
-instead: `CSP_GATEWAY_SOURCES="wss://gw1.example.com wss://gw2.example.com"`. With
+The page opens a WebSocket for each connection: to this server's relay for the shared gateways (`'self'`), or
+straight to a user's own gateway from Settings, which can be anywhere, so `connect-src` allows any `ws:`/`wss:`
+URL by default. If users only use their own gateways at known addresses, list those instead:
+`CSP_GATEWAY_SOURCES="wss://gw1.example.com wss://gw2.example.com"`. With
 [`APP_ORIGIN`](#the-tabby-app-on-its-own-origin), `frame-src` is that origin instead of `'self'`.
 
 The Tabby app in the terminal iframe (`/terminal`, `/tabby-app/`) has its own policy:
@@ -265,8 +268,8 @@ Against clients that hold connections open by sending slowly (slowloris):
 | `HTTP_HEADER_TIMEOUT` | 30 | Seconds a client has to send a request's headers. The clock also runs while a kept-alive connection waits for its next request, so it is the idle keep-alive timeout as well |
 | `HTTP_BODY_TIMEOUT` | 30 | Longest pause, in seconds, between two pieces of a request body |
 
-`0` turns one off. Neither limits how long a response takes or streams, and no long-lived connection goes
-through this server: the terminal's WebSockets go from the browser straight to the gateway. A reverse proxy that
+`0` turns one off. Neither limits how long a response takes or streams, nor how long a connection through the
+[gateway relay](#gateway-access-and-limits) stays open: an upgraded WebSocket is past both. A reverse proxy that
 keeps idle upstream connections should drop them before the server does (nginx `keepalive_timeout` in the
 `upstream` block below 30 s), or it may now and then reuse one the server just closed.
 
@@ -285,8 +288,8 @@ SITE_ORIGIN=https://tabby.example.com
 
 - The site's pages frame `APP_ORIGIN/terminal`, and that origin may only be framed by `SITE_ORIGIN`.
 - The app gets its config and its connections from the page through a `MessagePort`: load and save the config
-  the page chose, and open sockets through the gateways (the page enforces the connection limit, and the gateway
-  token never reaches the app). That is all it can ask for.
+  the page chose, and open sockets through the gateways (through the page, so the gateway relay ticket never reaches the
+  app). That is all it can ask for.
 - Requests for `APP_ORIGIN` (by `Host` or `X-Forwarded-Host`) get only `/terminal` and `/tabby-app/`; `/` redirects
   to `SITE_ORIGIN`, anything else is 404. No session, no API, no server functions, no cookies.
 - The site stops serving `/terminal` and `/tabby-app/` itself.
@@ -453,9 +456,9 @@ tabby role grant alice Power
 tabby role explain alice          # roles, why, and the effective limit
 ```
 
-Rule kinds: `github-sponsor`, `oidc-group`, `staff`, `logged-in`. The page enforces the limit on open connections,
-as before; the server caps how many gateway tokens a user gets per minute at the same number ([Gateway access and
-limits](#gateway-access-and-limits)).
+Rule kinds: `github-sponsor`, `oidc-group`, `staff`, `logged-in`. The limit counts open connections through the
+shared gateways, and the server enforces it ([Gateway access and limits](#gateway-access-and-limits)); the page
+asks first, so it can show the role's upgrade text. A user's own gateway from Settings isn't limited.
 
 ### Groups from LDAP
 
@@ -509,29 +512,39 @@ one is tried.
 
 ### Gateway access and limits
 
-`POST /api/1/gateways/choose` hands out a token for one of the shared gateways. It now needs a signed-in user
-(`CONNECTION_GATEWAY_REQUIRE_LOGIN`, on by default): **visitors who aren't logged in can still open the terminal,
-but can't connect over SSH or Telnet until they log in.** Users with their own gateway in Settings don't use this
-endpoint. Set `CONNECTION_GATEWAY_REQUIRE_LOGIN=0` to give anonymous visitors tokens again, as Django did; the
-server logs a warning at startup.
+Connections through the shared gateways run through this server. `POST /api/1/gateways/choose` picks a
+gateway, hands it a client token over the admin port, and answers the browser with a one-time relay ticket; the
+browser then opens a WebSocket to `/api/1/gateways/connect`, and the server connects to the gateway's public port
+and relays the connection, giving the gateway the token itself. **The gateway token never reaches the browser**,
+so no connection to a shared gateway can bypass the server.
 
-The server also limits how tokens are handed out, per user (per client IP for anonymous visitors):
+What this means for a deployment:
 
-- At most 20 requests a minute, whatever the user's role.
-- A token counts against the user's [connection limit](#roles-and-connection-limits) for a minute after it is
-  issued, so a user limited to 3 connections gets at most 3 tokens a minute.
+- **The server must reach each gateway's public port** (`--port`), not just its admin port. Browsers no longer
+  need to reach the gateways at all. A `secure` gateway's certificate is checked against the system roots and
+  `CONNECTION_GATEWAY_AUTH_CA` if set, with hostname checks; `CONNECTION_GATEWAY_TLS_INSECURE=1` skips that too.
+- **The reverse proxy must pass WebSocket upgrades** for `/api/1/gateways/connect` and keep them open while
+  idle: the [nginx example](#nginx) does, with a `proxy_read_timeout` well above nginx's 60 s default, which would
+  drop idle SSH sessions; Traefik and Caddy do by default.
+- **Traffic goes through the server.** SSH is end-to-end encrypted between the browser and the SSH server, so the
+  relay only sees ciphertext; Telnet was already plain text on the gateway.
 
-A refused request gets `429 Too Many Requests` with `Retry-After`, and the terminal shows the reason.
+Choosing needs a signed-in user (`CONNECTION_GATEWAY_REQUIRE_LOGIN`, on by default): **visitors who aren't logged
+in can still open the terminal, but can't connect over SSH or Telnet until they log in.** Users with their own
+gateway in Settings connect to it directly and don't use the relay. Set `CONNECTION_GATEWAY_REQUIRE_LOGIN=0` to let
+anonymous visitors use the shared gateways again, as Django did; the server logs a warning at startup.
 
-The counts live in memory: each server process keeps its own, and a restart clears them. For anonymous visitors
-the client IP is the peer address, or the last `X-Forwarded-For` hop when the peer is a loopback or private
-address (a reverse proxy).
+The server enforces, per user (per client IP for anonymous visitors):
 
-**What this doesn't do.** The limit on *open* connections is still enforced by the page only. The gateway protocol
-has one admin message, `authorize-client`: tokens carry no user, never expire on the gateway, are used once, and
-the gateway doesn't report when a connection closes. So the server can't count open connections, and a modified
-client can hold more than its limit open by spacing out its requests. Closing that gap needs a gateway that binds
-tokens to a user and reports session ends or enforces a per-token concurrency itself.
+- **The [connection limit](#roles-and-connection-limits) on open connections.** A connection counts from the
+  ticket until it closes; a ticket nobody uses stops counting after 30 s. Past the limit, `choose` answers
+  `429 Too Many Requests` and the terminal shows the reason.
+- **At most 20 requests a minute**, whatever the user's role: `429` with `Retry-After`.
+
+The counts live in memory: each server process keeps its own, and a restart clears them (and drops the relayed
+connections). Behind several server processes, send each user to one of them (sticky sessions), or a user gets the
+limit once per process. For anonymous visitors the client IP is the peer address, or the last `X-Forwarded-For`
+hop when the peer is a loopback or private address (a reverse proxy).
 
 ## Upgrading to the Non-Root Image
 

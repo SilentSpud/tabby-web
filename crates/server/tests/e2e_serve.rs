@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
 use serde_json::json;
 use tabby_core::config::Settings;
-use tabby_core::entities::{social_auth, user};
+use tabby_core::entities::{gateway, social_auth, user};
 use tabby_core::{db, util};
 use tabby_server::{AppState, build_router};
 
@@ -23,6 +23,23 @@ async fn serve_for_playwright() {
     db::migrate(&conn).await.unwrap();
     if user::Entity::find().count(&conn).await.unwrap() == 0 {
         seed(&conn).await;
+    }
+    // A shared gateway: `E2E_GATEWAY=<host>:<port>:<admin port>`, its public port without TLS
+    if let Ok(spec) = std::env::var("E2E_GATEWAY")
+        && gateway::Entity::find().count(&conn).await.unwrap() == 0
+    {
+        let [host, port, admin_port] = spec.split(':').collect::<Vec<_>>()[..] else { panic!("E2E_GATEWAY: {spec}") };
+        gateway::ActiveModel {
+            host: Set(host.to_owned()),
+            port: Set(port.parse().unwrap()),
+            admin_port: Set(admin_port.parse().unwrap()),
+            enabled: Set(true),
+            secure: Set(false),
+            ..Default::default()
+        }
+        .insert(&conn)
+        .await
+        .unwrap();
     }
     let github = mock_github::start().await;
     let port = settings.port;

@@ -45,7 +45,7 @@ export interface LoadOptions {
   // An anonymous "Temporary config": content lives only in this page, never on the server.
   temporary?: boolean
   version: string
-  // The user's custom gateway, or null to ask `POST /api/1/gateways/choose` per connection.
+  // The user's custom gateway, or null to ask `POST /api/1/gateways/choose` per connection (through the relay).
   gateway: GatewayCredentials | null
   // Open sockets allowed before `onLimitReached` is asked; null for unlimited.
   connectionLimit: number | null
@@ -304,7 +304,17 @@ export class Bridge {
     if (typeof body.url !== 'string' || typeof body.auth_token !== 'string') {
       throw new Error('The server returned an invalid connection gateway')
     }
-    return { url: body.url, authToken: body.auth_token }
+    // The server's relay: a path on the API's origin, opened as a WebSocket. The auth token is a relay ticket.
+    return { url: this.webSocketUrl(options, body.url), authToken: body.auth_token }
+  }
+
+  private webSocketUrl (options: LoadOptions, url: string): string {
+    if (!url.startsWith('/')) {
+      return url
+    }
+    const resolved = new URL(`${options.apiBase ?? ''}${url}`, this.env.origin ?? 'http://localhost')
+    resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:'
+    return resolved.toString()
   }
 
   private async persist (configId: number, save: PendingSave): Promise<void> {

@@ -110,7 +110,7 @@ in `webapp/src/platform/remote.ts`); the app wraps it in a connector and sets it
 | `{id, call: 'connect', socket, host, port}` | `{id}` or `{id, error}` |
 | `{call: 'write', socket, data}`, `{call: 'close', socket, error?}` | |
 
-The page drops anything malformed. The app never sees the page, its cookies or the gateway token, and the port
+The page drops anything malformed. The app never sees the page, its cookies or a gateway token or relay ticket, and the port
 closes on the next `load`/`unload`.
 
 ### `__connector__` (what Tabby calls)
@@ -137,7 +137,9 @@ The app subscribes to `connect$`, `data$` and `error$`, and calls `connect({host
 
 1. If `connectionLimit` is set and the open sockets (this one included) exceed it, await `onLimitReached()`;
    false → `error$` "Connection limit reached".
-2. Gateway: `LoadOptions.gateway`, else `POST /api/1/gateways/choose {}` → `{url, auth_token}`.
+2. Gateway: `LoadOptions.gateway`, else `POST /api/1/gateways/choose {}` → `{url, auth_token}`. For the shared
+   gateways `url` is the server's relay, `/api/1/gateways/connect`, opened as `ws(s)://` on the API's origin, and
+   `auth_token` a one-time relay ticket; the relay speaks the same protocol and keeps the gateway's token.
    503 → `error$` "All connection gateways are unavailable right now".
 3. `new WebSocket(url)` with `binaryType = 'arraybuffer'` (F6).
 

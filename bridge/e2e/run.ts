@@ -9,7 +9,7 @@ import { chromium } from 'playwright'
 import type { Browser, Frame, Page } from 'playwright'
 import { existsSync } from 'node:fs'
 import { ALICE_TOKEN, VERSION, login, startServer } from './server'
-import { SSHD, startGateway, startSshd } from './ssh'
+import { SSHD, startAdminPort, startGateway, startSshd } from './ssh'
 
 const failures: string[] = []
 function check (ok: boolean, what: string): void {
@@ -44,12 +44,13 @@ const api = async (page: Page, path: string): Promise<any> =>
   await page.evaluate(async p => await (await fetch(p)).json(), path)
 
 // POST /api/1/gateways/choose the way the bridge does it, CSRF header included
-const choose = async (page: Page): Promise<{ status: number, detail: unknown }> =>
+const choose = async (page: Page): Promise<{ status: number, detail: unknown, url: unknown }> =>
   await page.evaluate(async () => {
     const xsrf = document.cookie.split('; ').find(c => c.startsWith('XSRF-TOKEN='))?.slice(11)
     const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {}) }
     const res = await fetch('/api/1/gateways/choose', { method: 'POST', headers, body: '{}', credentials: 'include' })
-    return { status: res.status, detail: (await res.json()).detail }
+    const body = await res.json()
+    return { status: res.status, detail: body.detail, url: body.url }
   })
 
 // waitForFunction doesn't await an async predicate, so poll from here
@@ -161,7 +162,14 @@ const MODES: Mode[] = [
 async function main (mode: Mode): Promise<void> {
   console.log(`\n# ${mode.name}`)
   const port = Number(process.env.E2E_PORT ?? mode.port)
-  const server = await startServer(port, mode.env(port))
+  // A shared gateway, registered at startup; the SSH check also uses it as erin's own gateway
+  const gateway = startGateway('e2e-gateway-token')
+  const admin = startAdminPort(gateway)
+  const server = await startServer(port, {
+    ...mode.env(port),
+    CONNECTION_GATEWAY_AUTH_CA: admin.caFile,
+    E2E_GATEWAY: `localhost:${gateway.port}:${admin.port}`,
+  })
   const base = server.base
   const appOrigin = mode.env(port).APP_ORIGIN
   const browser = await chromium.launch()
@@ -182,8 +190,9 @@ async function main (mode: Mode): Promise<void> {
     const frame = await terminal(dave)
     let me = await api(dave, '/api/1/user')
     check(me.username === 'dave' && me.active_config !== null, 'GitHub sign-up lands on / with an active config')
-    // No gateway is registered: past the login check, the server finds none
-    check((await choose(dave)).status === 503, 'a signed-in user gets past the gateway login check')
+    // Past the login check, the shared gateway takes a token and the page gets a relay ticket
+    const daveChoose = await choose(dave)
+    check(daveChoose.status === 200 && daveChoose.url === '/api/1/gateways/connect', 'a signed-in user gets a relay ticket for the shared gateway')
 
     // Bridge contract: everything Tabby calls on `window.__connector__`
     const contract = await frame.evaluate(async () => {
@@ -290,7 +299,6 @@ async function main (mode: Mode): Promise<void> {
       console.log(`skip SSH: ${SSHD} not found`)
     } else {
       const sshd = await startSshd()
-      const gateway = startGateway('e2e-gateway-token')
       try {
         const erin = await newPage(browser, errors, violations, captureInjector)
         await login(erin, base, 'erin')
@@ -332,8 +340,22 @@ async function main (mode: Mode): Promise<void> {
         const second = await sshRoundTrip(app, profile, false)
         check(second.output && !second.prompted, 'SSH: a known host connects without a prompt')
         check(gateway.connections() === 2, `SSH: both connections went through the gateway (${gateway.connections()})`)
+
+        // Without a gateway of her own, the connection goes through the server's relay to the shared gateway
+        await openDialog(erin, 'Settings')
+        // The switch is on once the dialog has the user's gateway
+        await erin.locator('#dlg-gw-addr').waitFor()
+        await erin.getByRole('checkbox', { name: 'Use a custom connection gateway' }).uncheck()
+        await erin.locator('#dlg-gw-addr').waitFor({ state: 'detached' })
+        await erin.getByRole('button', { name: 'Apply' }).click()
+        await erin.locator('dialog[open]').waitFor({ state: 'detached' }).catch(() => {})
+        check(await until(async () => (await api(erin, '/api/1/user')).custom_connection_gateway === null), 'Settings → Apply turns the custom gateway off')
+        await erin.reload()
+        const relayedApp = await bootedApp(erin)
+        const third = await sshRoundTrip(relayedApp, profile, true)
+        check(third.output, 'SSH: a command runs in the shell through the relay to the shared gateway')
+        check(gateway.relayed() === 1, `SSH: the shared gateway got a token from the server, not the page (${gateway.relayed()})`)
       } finally {
-        gateway.stop()
         sshd.stop()
       }
     }
@@ -359,6 +381,8 @@ async function main (mode: Mode): Promise<void> {
   } finally {
     await browser.close()
     server.stop()
+    admin.stop()
+    gateway.stop()
   }
   // Tabby's own dist logs its missing optional assets, the 403 pages log their status and navigations abort requests
   const real = errors.filter(e => !/403|favicon|Failed to load resource|^\d{3} |ERR_ABORTED/.test(e))
