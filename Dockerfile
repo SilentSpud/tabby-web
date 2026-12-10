@@ -31,18 +31,24 @@ RUN cd webapp && bun run build && test -f ../public/tabby-app/version.json
 
 FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-slim-${DEBIAN_RELEASE} AS chef
 ARG CARGO_LEPTOS_VERSION=0.3.13
+ARG CARGO_CHEF_VERSION=0.1.78
 ARG BINARYEN_VERSION=123
+ARG BINARYEN_SHA256_X86_64=e959f2170af4c20c552e9de3a0253704d6a9d2766e8fdb88e4d6ac4bae9388fe
+ARG BINARYEN_SHA256_AARCH64=4b6bd61ba6cd3b18c993b4657d93426c782f9b91b74be0d38018cd8be1319376
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl pkg-config \
     && rm -rf /var/lib/apt/lists/*
-RUN curl -L --proto '=https' --tlsv1.2 -sSf \
-        https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash \
-    && cargo binstall --no-confirm --locked cargo-chef "cargo-leptos@${CARGO_LEPTOS_VERSION}" \
+# Pinned and built from crates.io, which checksums every crate, instead of a script piped from a branch
+RUN cargo install --locked "cargo-chef@${CARGO_CHEF_VERSION}" "cargo-leptos@${CARGO_LEPTOS_VERSION}" \
+    && rm -rf "$CARGO_HOME/registry" \
     && rustup target add wasm32-unknown-unknown
 # cargo-leptos takes wasm-opt from PATH before downloading its own
 RUN arch="$(uname -m)" \
-    && curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-${arch}-linux.tar.gz" \
-        | tar -xz -C /opt \
+    && case "$arch" in x86_64) sum="$BINARYEN_SHA256_X86_64" ;; aarch64) sum="$BINARYEN_SHA256_AARCH64" ;; \
+        *) echo "no binaryen checksum for $arch" >&2; exit 1 ;; esac \
+    && curl -fsSL -o /tmp/binaryen.tar.gz "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-${arch}-linux.tar.gz" \
+    && echo "$sum  /tmp/binaryen.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/binaryen.tar.gz -C /opt && rm /tmp/binaryen.tar.gz \
     && ln -s "/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt
 # leptos_config reads it at compile time
 ENV LEPTOS_OUTPUT_NAME=tabby-web
@@ -100,21 +106,29 @@ RUN cargo build --release --locked --target "$(cat /triple)" -p tabby-server --b
 # ----
 
 FROM debian:${DEBIAN_RELEASE}-slim AS base
+# The server runs as `tabby` (uid/gid 1000); /data is the place for a SQLite database volume
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=server /tabby /usr/local/bin/tabby
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 1000 tabby \
+    && useradd --system --uid 1000 --gid tabby --home-dir /data --no-create-home --shell /usr/sbin/nologin tabby \
+    && install -d -o tabby -g tabby -m 0750 /data
+COPY --from=server /tabby /usr/local/lib/tabby/tabby
+COPY scripts/docker/tabby.sh /usr/local/bin/tabby
+COPY scripts/docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 FROM base
 WORKDIR /app
 COPY --from=site /src/target/site /app/site
-ENV PORT=80 \
+ENV PORT=8080 \
     LEPTOS_OUTPUT_NAME=tabby-web \
     LEPTOS_SITE_ROOT=/app/site \
     LEPTOS_SITE_PKG_DIR=pkg \
-    LEPTOS_SITE_ADDR=0.0.0.0:80 \
+    LEPTOS_SITE_ADDR=0.0.0.0:8080 \
     LEPTOS_ENV=PROD
-EXPOSE 80
+EXPOSE 8080
 # The server shuts down gracefully on SIGINT only
 STOPSIGNAL SIGINT
+# Starts as root to fix up volumes from older images, then `tabby` runs as the tabby user
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["tabby", "serve"]

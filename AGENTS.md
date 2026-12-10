@@ -32,7 +32,7 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 | `public/` | Static assets copied into the site root: fonts and icons; the bridge and the Tabby app build into it |
 | `docs/` | `DEPLOYMENT.md` (deployment and upgrade guide), `RELEASE_NOTES.md`, `MIGRATION_PLAN.md` |
 | `webapp/` | The Tabby app in the terminal iframe: the fork's Solid UI from `vendor/tabby` (git submodule) on the web platform in `webapp/src/platform/`, built with Tabby's Vite config into `public/tabby-app/` (git-ignored) |
-| `Dockerfile` | Bun bridge + webapp → cargo-leptos site → cross-compiled `tabby` → Debian slim runtime |
+| `Dockerfile` | Bun bridge + webapp → cargo-leptos site → cross-compiled `tabby` → Debian slim runtime, run as `tabby` on 8080 by `scripts/docker/` |
 
 ## Commands
 
@@ -48,7 +48,7 @@ code is gone; the last release that shipped it is the rollback target (`docs/DEP
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint; also `-p tabby-app --no-default-features --features ssr`, and `--features hydrate --lib --target wasm32-unknown-unknown` |
 | `cargo test --workspace` | Unit and integration tests on SQLite; `TABBY_TEST_ROLES_DATABASES` and `TABBY_TEST_ADMIN_DATABASES` (`<url>,<url>`, throwaway databases) add MariaDB/Postgres |
 | `bun run --cwd bridge typecheck`, `bun test --cwd bridge` | Bridge checks |
-| `docker compose up -d` | Full stack with MariaDB on port 9090 (needs `SECRET_KEY` in `.env`) |
+| `docker compose up -d` | Full stack with MariaDB on port 9090 (needs `SECRET_KEY` and `DB_PASSWORD` in `.env`) |
 
 Local settings go in `.env` at the repo root (`dotenvy`); `DATABASE_URL=sqlite:///tabby.sqlite3` and `DEBUG=1` are
 enough for development.

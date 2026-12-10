@@ -38,6 +38,10 @@ OAuth callback URLs and existing sync tokens stay the same. Read the
 
 ### Docker image
 
+- **Listens on 8080 and runs as the unprivileged `tabby` user** (uid 1000). Map `9090:8080` instead of `9090:80`
+  and drop `PORT=80`. A SQLite database on a volume is handed to `tabby` at start. See
+  [Upgrading to the non-root image](DEPLOYMENT.md#upgrading-to-the-non-root-image).
+- The compose samples take the MariaDB password from `DB_PASSWORD` in `.env` instead of `123`.
 - Debian slim instead of Alpine; the command is `tabby serve`, which migrates first (`--no-migrate` to skip).
 - Admin commands: `docker compose exec tabby tabby <command>` instead of `/manage.sh <command>`;
   `add_version` is now `add-version`.

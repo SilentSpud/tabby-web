@@ -35,7 +35,7 @@ You'll need:
 * For SSH and Telnet: a [`tabby-connection-gateway`](https://github.com/Eugeny/tabby-connection-gateway).
 
 ```bash
-echo "SECRET_KEY=$(openssl rand -hex 32)" > .env
+printf 'SECRET_KEY=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" > .env
 docker compose up -d                                       # build from source
 docker compose -f docker-compose.prebuilt.yml up -d        # or pull the published image
 ```
@@ -59,7 +59,7 @@ Read from the environment, or from `.env` in the working directory.
 | --- | --- | --- |
 | `DATABASE_URL` | required | `mysql://`/`mariadb://`, `postgres://`/`postgresql://`, or `sqlite:///relative.db` / `sqlite:////absolute.db` |
 | `SECRET_KEY` | required unless `DEBUG` | Signs sessions and CSRF tokens. `DJANGO_SECRET_KEY` is still read |
-| `PORT` | `80` | Listening port |
+| `PORT` | `80`; `8080` in the image | Listening port |
 | `DEBUG` | off | `1`, `true`, `yes` or `on` (any case); anything else is off |
 | `FRONTEND_URL`, `BACKEND_URL` | unset | Split deployments: where `/` redirects and logins land, and the hosts a login's `next` may point at |
 | `CORS_EXTRA_URL` | `FRONTEND_URL` | Origin allowed to call `/api/1/` with credentials |

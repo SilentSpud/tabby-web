@@ -15,6 +15,7 @@ This guide covers deploying Tabby Web in production, and upgrading an instance t
 - [Roles and Connection Limits](#roles-and-connection-limits)
 - [The Tabby App](#the-tabby-app)
 - [Connection Gateway](#connection-gateway)
+- [Upgrading to the Non-Root Image](#upgrading-to-the-non-root-image)
 - [Upgrading from the Django Version](#upgrading-from-the-django-version)
 - [Troubleshooting](#troubleshooting)
 
@@ -26,6 +27,7 @@ cd tabby-web
 
 cat > .env <<EOF
 SECRET_KEY=$(openssl rand -hex 32)
+DB_PASSWORD=$(openssl rand -hex 16)
 SOCIAL_AUTH_GITHUB_KEY=your_github_client_id
 SOCIAL_AUTH_GITHUB_SECRET=your_github_client_secret
 EOF
@@ -86,7 +88,7 @@ services:
     depends_on:
       - db
     ports:
-      - "127.0.0.1:9090:80"      # only the reverse proxy reaches it
+      - "127.0.0.1:9090:8080"    # only the reverse proxy reaches it
     environment:
       - DATABASE_URL=mysql://root:${DB_PASSWORD}@db/tabby
       - SECRET_KEY=${SECRET_KEY}
@@ -113,6 +115,21 @@ waits up to 60 s for the database, so no wait script is needed, and it applies p
 Postgres (`postgres://user:pass@host/db`) and SQLite (`sqlite:////data/tabby.sqlite3` on a volume) work as well as
 MariaDB/MySQL.
 
+The container listens on port 8080 and runs the server as the unprivileged `tabby` user (uid and gid 1000). It
+starts as root only to hand that user a SQLite database left by an older, root-run image (see
+[Upgrading to the non-root image](#upgrading-to-the-non-root-image)), then drops to it; `docker compose exec tabby
+tabby ...` runs as `tabby` too. `/data` is owned by `tabby` and meant for a SQLite volume:
+
+```yaml
+    environment:
+      - DATABASE_URL=sqlite:////data/tabby.sqlite3
+    volumes:
+      - tabby-data:/data
+```
+
+To never run anything as root, start the container with `user: "1000:1000"` (or `--user 1000:1000`, or a
+Kubernetes `runAsUser`); the volume must then already belong to that user.
+
 ### 3. Start and verify
 
 ```bash
@@ -123,7 +140,7 @@ curl http://localhost:9090/api/1/auth/providers
 ```
 
 The log shows the migrations, the roles seeded on first start, any ignored variables, and
-`listening on http://0.0.0.0:80`.
+`listening on http://0.0.0.0:8080`.
 
 ## Reverse Proxy Configuration
 
@@ -173,7 +190,7 @@ http:
     tabby:
       loadBalancer:
         servers:
-          - url: http://tabby:80
+          - url: http://tabby:8080
 ```
 
 Traefik sends the forwarded headers by default.
@@ -479,6 +496,26 @@ gateway and collect tokens.
 
 All three files must exist when the server starts. A gateway that doesn't answer within 5 s is skipped and the next
 one is tried.
+
+## Upgrading to the Non-Root Image
+
+Images from this release on run the server as the `tabby` user (uid 1000) and listen on **8080** instead of 80.
+
+- **Port.** Point whatever reaches the container at 8080: `ports: - "9090:8080"` in compose, the proxy's upstream
+  (`http://tabby:8080` for Traefik), a Kubernetes Service's `targetPort`. Remove `PORT=80` from the environment;
+  the old compose files set it. If you keep it, the server still binds port 80: `tabby` keeps the one capability
+  that needs.
+- **SQLite on a volume.** Nothing to do. Started as root (the default), the container gives the database file, its
+  `-wal`/`-shm` files and its directory to `tabby` before the server starts, and logs what it changed. A database in
+  `/app` or another image directory isn't moved; put it on a volume such as `/data`. If you start the container
+  with `--user`, `chown -R 1000:1000` the volume first.
+- **Gateway TLS files** (`CONNECTION_GATEWAY_AUTH_*`) that only root can read are copied to a `tabby`-readable
+  place inside the container at start, with a log line; or make them readable by uid 1000.
+- **Compose samples** read the MariaDB root password from `DB_PASSWORD` in `.env` instead of the old `123`. An
+  existing database volume keeps the password it was created with: set `DB_PASSWORD=123` to go on as before, or
+  change it in MariaDB first (`ALTER USER 'root'@'%' IDENTIFIED BY '...'`) and set the new one.
+- `docker compose exec tabby tabby ...` runs the command as `tabby` automatically. `docker compose exec tabby sh`
+  still opens a root shell.
 
 ## Upgrading from the Django Version
 
