@@ -282,8 +282,10 @@ docker compose exec tabby tabby user list --q alice
 docker compose exec tabby tabby audit --since 7d
 ```
 
-Existing `is_staff` and `is_superuser` flags carry over. Only a superuser can change staff flags or roles. Admin
-actions accept a browser session only, never a sync token, and every change writes an audit entry.
+Existing `is_staff` and `is_superuser` flags carry over. Only a superuser can change staff flags or roles, or act on
+another staff or superuser account at all (flags, gateway, token, logins, configs, role grants, merge, delete);
+plain staff manage regular users and their own account. Admin actions accept a browser session only, never a sync
+token, and every change writes an audit entry.
 
 ## Roles and Connection Limits
 

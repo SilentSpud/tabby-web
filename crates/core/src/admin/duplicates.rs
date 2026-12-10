@@ -145,7 +145,8 @@ pub async fn merge_users(
     let txn = db.begin().await?;
     let loser = load(&txn, loser_id).await?;
     let survivor = load(&txn, survivor_id).await?;
-    if loser.is_superuser || survivor.is_superuser {
+    // No self exemption: merging into a staff account hands the loser's logins its access
+    if [&loser, &survivor].iter().any(|u| u.is_staff || u.is_superuser) {
         actor.require_superuser()?;
     }
     let mut before = summaries(&txn, vec![loser.clone(), survivor.clone()]).await?;

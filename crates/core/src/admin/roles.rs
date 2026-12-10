@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, TransactionTrait
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use super::users::{UserSummary, load, summaries};
+use super::users::{UserSummary, guard_target, load, summaries};
 use crate::audit::{self, Actor, ActorKind};
 use crate::roles::{self, Resolution, RoleFields, RoleInfo, Rule, RuleKind, role};
 use crate::sponsors::Sponsors;
@@ -106,6 +106,7 @@ pub async fn remove_role_rule(db: &DatabaseConnection, actor: &Actor, rule_id: i
 pub async fn grant_role(db: &DatabaseConnection, actor: &Actor, user_id: i64, role_id: i64) -> CoreResult<bool> {
     let txn = db.begin().await?;
     let u = load(&txn, user_id).await?;
+    guard_target(actor, &u)?;
     let r = role::Entity::find_by_id(role_id).one(&txn).await?.ok_or(CoreError::NotFound)?;
     let by = grantor(&txn, actor).await?;
     let granted = roles::grant(&txn, user_id, role_id, &by).await?;
@@ -121,6 +122,7 @@ pub async fn grant_role(db: &DatabaseConnection, actor: &Actor, user_id: i64, ro
 pub async fn revoke_role(db: &DatabaseConnection, actor: &Actor, user_id: i64, role_id: i64) -> CoreResult<bool> {
     let txn = db.begin().await?;
     let u = load(&txn, user_id).await?;
+    guard_target(actor, &u)?;
     let r = role::Entity::find_by_id(role_id).one(&txn).await?.ok_or(CoreError::NotFound)?;
     let revoked = roles::revoke(&txn, user_id, role_id).await?;
     if revoked {

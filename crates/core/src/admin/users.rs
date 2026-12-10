@@ -255,9 +255,11 @@ fn check_text(field: &str, value: &Option<String>) -> CoreResult<()> {
     }
 }
 
-/// A superuser's account can only be changed by another superuser.
-fn guard_target(actor: &Actor, target: &user::Model) -> CoreResult<()> {
-    if target.is_superuser { actor.require_superuser() } else { Ok(()) }
+/// Staff and superuser accounts can only be changed by a superuser, so plain staff can't act on each other.
+/// Their own account is theirs to manage; the self-demotion and self-delete checks still apply.
+pub(super) fn guard_target(actor: &Actor, target: &user::Model) -> CoreResult<()> {
+    let privileged = target.is_staff || target.is_superuser;
+    if privileged && actor.id != Some(target.id) { actor.require_superuser() } else { Ok(()) }
 }
 
 pub async fn update_user(db: &DatabaseConnection, actor: &Actor, id: i64, patch: UserPatch) -> CoreResult<UserSummary> {

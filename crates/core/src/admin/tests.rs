@@ -356,6 +356,51 @@ async fn merging_a_superuser_needs_a_superuser() {
 }
 
 #[tokio::test]
+async fn staff_cannot_act_on_other_staff() {
+    let db = setup().await;
+    let me = add_user(&db, "me", "").await;
+    let me = set_user(&db, &me, |am| am.is_staff = Set(true)).await;
+    let staff = staff_actor(&me);
+    let other = add_user(&db, "other", "").await;
+    let other = set_user(&db, &other, |am| am.is_staff = Set(true)).await;
+    add_social(&db, other.id, "github", "1").await;
+    add_social(&db, other.id, "gitlab", "2").await;
+    let cfg = add_config(&db, other.id, "theirs").await;
+    let plain = add_user(&db, "plain", "").await;
+    let power = role(&db, "Power", None).await;
+    let forbidden = |r: crate::CoreResult<()>| matches!(r, Err(CoreError::Forbidden));
+    let audited = audit_rows(&db).await.len();
+
+    let gateway = UserPatch { custom_connection_gateway: Some(Some("wss://evil".into())), ..Default::default() };
+    assert!(forbidden(update_user(&db, &staff, other.id, gateway.clone()).await.map(|_| ())));
+    let deactivate = UserPatch { is_active: Some(false), ..Default::default() };
+    assert!(forbidden(update_user(&db, &staff, other.id, deactivate).await.map(|_| ())));
+    assert!(forbidden(regenerate_token(&db, &staff, other.id).await.map(|_| ())));
+    assert!(forbidden(delete_user(&db, &staff, other.id).await));
+    let link = list_social(&db, other.id).await.unwrap()[0].id;
+    assert!(forbidden(unlink_social(&db, &staff, other.id, link).await));
+    assert!(forbidden(delete_config(&db, &staff, cfg.id).await));
+    assert!(forbidden(grant_role(&db, &staff, other.id, power.id).await.map(|_| ())));
+    assert!(forbidden(revoke_role(&db, &staff, other.id, power.id).await.map(|_| ())));
+    // Either side of a merge being staff is enough
+    assert!(forbidden(merge_users(&db, &staff, other.id, plain.id, true).await.map(|_| ())));
+    assert!(forbidden(merge_users(&db, &staff, plain.id, other.id, true).await.map(|_| ())));
+    assert!(forbidden(merge_users(&db, &staff, plain.id, me.id, true).await.map(|_| ())));
+    assert_eq!(audit_rows(&db).await.len(), audited);
+
+    // Their own account and plain users stay within reach
+    update_user(&db, &staff, me.id, gateway.clone()).await.unwrap();
+    regenerate_token(&db, &staff, me.id).await.unwrap();
+    update_user(&db, &staff, plain.id, gateway).await.unwrap();
+    assert!(grant_role(&db, &staff, plain.id, power.id).await.unwrap());
+    // A superuser may do all of it
+    let root = Actor { id: None, kind: ActorKind::Web, is_superuser: true };
+    regenerate_token(&db, &root, other.id).await.unwrap();
+    assert!(grant_role(&db, &root, other.id, power.id).await.unwrap());
+    delete_user(&db, &root, other.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn email_index_waits_for_the_cleanup() {
     let db = setup().await;
     let a = add_user(&db, "a", "Dup@example.com").await;
