@@ -59,7 +59,10 @@ enough for development.
 MariaDB and Postgres service containers (after `tabby migrate` twice), the bridge typecheck/build/test, and a
 release `cargo leptos build`. All of it must pass
 before every commit; run at least fmt, clippy and the tests locally. `codeql-analysis.yml` scans Rust and
-JavaScript/TypeScript, `docker.yml` builds the amd64 + arm64 image. Validate workflow edits with `actionlint`.
+JavaScript/TypeScript. `build.yml` makes the SBOM, the dependency report and the vulnerability scan (with
+`vendor/tabby/scripts/dependency-report.mjs`), builds the amd64 + arm64 image and the release tarballs from the
+Dockerfile's `dist` stage, attests their provenance and SBOM, and drafts a release for a `v*` tag. Validate workflow
+edits with `actionlint`.
 
 When a change can't be checked beyond lint and tests, say what was and wasn't run. Providers are tested against
 mocks only: don't claim a login flow works unless it was exercised against a real or local provider.

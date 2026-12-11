@@ -22,7 +22,8 @@ command-line admin tools. It migrates the database at startup.
 
 # Documentation
 
-- **[Deployment guide](docs/DEPLOYMENT.md)**: Compose, reverse proxies, OAuth setup, roles, upgrading, troubleshooting
+- **[Deployment guide](docs/DEPLOYMENT.md)**: Compose, prebuilt images and tarballs and how to verify them, reverse
+  proxies, OAuth setup, roles, upgrading, troubleshooting
 - **[Release notes](docs/RELEASE_NOTES.md)**: behaviour changes from the Django version
 - **[Migration plan](docs/MIGRATION_PLAN.md)**: the design of the Rust rewrite
 - **[Connection gateway](https://github.com/Eugeny/tabby-connection-gateway)**: for SSH and Telnet

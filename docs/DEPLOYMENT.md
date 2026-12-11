@@ -7,6 +7,7 @@ This guide covers deploying Tabby Web in production, and upgrading an instance t
 - [Quick Start](#quick-start)
 - [Prerequisites](#prerequisites)
 - [Docker Compose Deployment](#docker-compose-deployment)
+- [Prebuilt Images and Tarballs](#prebuilt-images-and-tarballs)
 - [Reverse Proxy Configuration](#reverse-proxy-configuration)
 - [Security Headers and Timeouts](#security-headers-and-timeouts)
 - [The Tabby App on Its Own Origin](#the-tabby-app-on-its-own-origin)
@@ -141,6 +142,59 @@ curl http://localhost:9090/api/1/auth/providers
 
 The log shows the migrations, the roles seeded on first start, any ignored variables, and
 `listening on http://0.0.0.0:8080`.
+
+## Prebuilt Images and Tarballs
+
+The Build workflow publishes `ghcr.io/silentspud/tabby-web` for amd64 and arm64: `latest` from `main`, a dated
+tag every night, and `1.2.3`, `1.2` and `1` for each `v1.2.3` release. Each release also has:
+
+- `tabby-web-<version>-linux-x64.tar.gz` and `-linux-arm64.tar.gz`: the server binary and its site, to run
+  without Docker
+- `tabby-web.spdx.json` and `tabby-web.cdx.json`: the SBOM (SPDX and CycloneDX) of everything the image is built
+  from: the server's crates, the bridge's and the Tabby app's npm packages, and the SSH client's crates
+- `dependencies.md` and `dependencies.json`: every third-party package with its license, and the known
+  vulnerabilities in them; `vulnerabilities.json` is the scanner's full output
+- `SHA256SUMS`
+
+The workflow run's summary shows the same report for every build, and the run keeps the SBOM and report as
+artifacts.
+
+### Verifying
+
+Every image and tarball has two attestations, signed through Sigstore with the workflow's identity: SLSA build
+provenance (the repository, commit, workflow and runner that built it) and the SBOM. Check them with the GitHub CLI:
+
+```bash
+gh attestation verify oci://ghcr.io/silentspud/tabby-web:latest --repo SilentSpud/tabby-web
+gh attestation verify tabby-web-1.2.3-linux-x64.tar.gz --repo SilentSpud/tabby-web
+
+# The SBOM attestation, and the SBOM itself
+gh attestation verify tabby-web-1.2.3-linux-x64.tar.gz --repo SilentSpud/tabby-web \
+    --predicate-type https://spdx.dev/Document/v2.3 --format json | jq '.[0].verificationResult.statement.predicate'
+```
+
+The image also carries BuildKit's own provenance and SBOM, which include every build stage:
+
+```bash
+docker buildx imagetools inspect ghcr.io/silentspud/tabby-web:latest --format '{{ json .Provenance }}'
+docker buildx imagetools inspect ghcr.io/silentspud/tabby-web:latest --format '{{ json .SBOM }}'
+```
+
+### Without Docker
+
+The binary is built on Debian 13 and needs glibc 2.41 or later (Debian 13, Ubuntu 25.04 or later). Set the
+variables the image sets, then the ones from [the environment variables](../README.md#environment-variables):
+
+```bash
+tar -xzf tabby-web-1.2.3-linux-x64.tar.gz && cd tabby-web-1.2.3-linux-x64
+export LEPTOS_OUTPUT_NAME=tabby-web LEPTOS_SITE_ROOT="$PWD/site" LEPTOS_SITE_PKG_DIR=pkg LEPTOS_ENV=PROD \
+    LEPTOS_SITE_ADDR=0.0.0.0:8080 PORT=8080
+export SECRET_KEY=... DATABASE_URL=sqlite:////var/lib/tabby-web/tabby.sqlite3
+./tabby serve
+```
+
+Run it as an unprivileged user, under a service manager such as systemd, and stop it with SIGINT: that is the
+signal it shuts down gracefully on.
 
 ## Reverse Proxy Configuration
 

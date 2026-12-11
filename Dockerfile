@@ -120,6 +120,15 @@ RUN cargo build --release --locked --target "$(cat /triple)" -p tabby-server --b
 
 # ----
 
+# The server and its site as plain files, for the release tarballs:
+# `docker buildx build --target dist --output type=local,dest=out`
+FROM scratch AS dist
+COPY --from=server /tabby /tabby
+COPY --from=site /src/target/site /site
+COPY LICENSE README.md /
+
+# ----
+
 FROM debian:${DEBIAN_RELEASE}-slim AS base
 # The server runs as `tabby` (uid/gid 1000); /data is the place for a SQLite database volume
 RUN apt-get update \

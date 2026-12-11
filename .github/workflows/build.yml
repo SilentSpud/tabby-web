@@ -1,0 +1,314 @@
+name: Build
+
+on:
+  schedule:
+    - cron: '25 12 * * *'
+  push:
+    branches: [main]
+    # Publish semver tags as releases.
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  # Attestations need an OIDC token, which pull requests don't get
+  ATTEST: ${{ github.event_name != 'pull_request' }}
+
+jobs:
+  # What the image and the tarballs are built from: an SBOM of the server's Cargo workspace, the bridge,
+  # and the parts of vendor/tabby the image uses (its bun workspace and the SSH client's Cargo
+  # workspace), their known vulnerabilities, and a license report. The build job attests the SBOM.
+  sbom:
+    name: SBOM and dependencies
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+
+      # Syft reads the installed packages, which name their licenses; bun.lock alone doesn't
+      - name: Install packages
+        run: |
+          (cd bridge && bun install --frozen-lockfile --ignore-scripts)
+          (cd vendor/tabby && bun install --frozen-lockfile --ignore-scripts)
+
+      - name: Install Syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@v0
+
+      - name: Install Grype
+        id: grype
+        uses: anchore/scan-action/download-grype@v7
+        with:
+          cache-db: true
+
+      # vendor/tabby's own Cargo.lock is the desktop app's; the image builds only crates/tabby-ssh-web
+      - name: SBOM
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          SYFT_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          mkdir -p sbom
+          "$SYFT" scan dir:. \
+            --source-name tabby-web --source-version "$(git describe --tags --always)" \
+            --select-catalogers +javascript-package-cataloger \
+            --exclude './.git/**' --exclude '**/target/**' --exclude './vendor/tabby/Cargo.lock' \
+            --exclude './vendor/tabby/src-tauri/**' --exclude './vendor/tabby/.github/**' \
+            --exclude '**/node_modules/**/.github/**' --exclude '**/node_modules/**/test/**' \
+            --exclude '**/node_modules/**/tests/**' --exclude '**/node_modules/**/fixtures/**' \
+            -o spdx-json=sbom/tabby-web.spdx.json -o cyclonedx-json=sbom/tabby-web.cdx.json \
+            -o github-json=github-snapshot.json
+
+      - name: Vulnerability scan
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+          GRYPE_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          mkdir -p reports
+          "$GRYPE" sbom:sbom/tabby-web.spdx.json -o table -o json=reports/vulnerabilities.json -o sarif=vulnerabilities.sarif
+
+      - name: Dependency report
+        run: >-
+          node vendor/tabby/scripts/dependency-report.mjs --title "Tabby Web dependencies" --summary
+          --sbom sbom/tabby-web.spdx.json --vulns reports/vulnerabilities.json
+          --cargo Cargo.toml --cargo vendor/tabby/crates/tabby-ssh-web/Cargo.toml --out reports
+
+      - name: Upload vulnerabilities to code scanning
+        if: github.event_name != 'pull_request'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: vulnerabilities.sarif
+          category: dependencies
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: sbom
+          path: sbom/
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dependency-report
+          path: reports/
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dependency-snapshot
+          path: github-snapshot.json
+          retention-days: 1
+
+  # The dependency graph (Insights → Dependency graph, Dependabot alerts) from the SBOM, which covers
+  # both bun workspaces and both Cargo workspaces
+  dependency-graph:
+    name: Dependency graph
+    needs: sbom
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: dependency-snapshot
+
+      - name: Submit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
+            --arg correlator "$GITHUB_WORKFLOW sbom" --arg id "$GITHUB_RUN_ID" \
+            '.sha = $sha | .ref = $ref | .job = {correlator: $correlator, id: $id}' \
+            github-snapshot.json > snapshot.json
+          gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input snapshot.json
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+
+  build:
+    name: Image and tarballs
+    needs: sbom
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      # Only the runtime image's apt step runs under emulation; the rest cross-compiles on the runner
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log into registry ${{ env.REGISTRY }}
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=schedule
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
+      # BuildKit's own attestations go into the registry with the image: SLSA provenance with the full
+      # build (mode=max), and an SBOM of the image and of every build stage, so the Cargo.lock and
+      # node_modules the binaries were built from are in it too
+      - name: Build and push Docker image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            BUILDKIT_SBOM_SCAN_CONTEXT=true
+            BUILDKIT_SBOM_SCAN_STAGE=true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The same build's server binary and site as files; everything comes from the cache above
+      - name: Build tarball contents
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: dist
+          platforms: linux/amd64,linux/arm64
+          outputs: type=local,dest=out
+          provenance: false
+          cache-from: type=gha
+
+      - name: Package tarballs
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_TYPE" = tag ] || version="$(git rev-parse --short=12 HEAD)"
+          mkdir -p dist
+          for platform in out/*; do
+            arch="${platform##*_}"
+            case "$arch" in amd64) arch=x64 ;; esac
+            name="tabby-web-$version-linux-$arch"
+            mv "$platform" "$name"
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
+              -czf "dist/$name.tar.gz" "$name"
+          done
+          ls -l dist
+
+      # Provenance (which workflow, commit and runner built each file) and the SBOM, signed with
+      # Sigstore. Check them with `gh attestation verify <file or oci://image> --repo <owner>/tabby-web`.
+      - uses: actions/download-artifact@v5
+        if: env.ATTEST == 'true'
+        with:
+          name: sbom
+          path: sbom
+
+      - name: Image name
+        id: image
+        if: env.ATTEST == 'true'
+        run: echo "name=${REGISTRY}/${IMAGE_NAME,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest image provenance
+        if: env.ATTEST == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest image SBOM
+        if: env.ATTEST == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom/tabby-web.spdx.json
+          push-to-registry: true
+
+      - name: Attest tarball provenance
+        if: env.ATTEST == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Attest tarball SBOM
+        if: env.ATTEST == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.tar.gz
+          sbom-path: sbom/tabby-web.spdx.json
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: tarballs
+          path: dist/*.tar.gz
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: tarballs
+          path: artifacts
+      - uses: actions/download-artifact@v5
+        with:
+          name: sbom
+          path: artifacts
+      - uses: actions/download-artifact@v5
+        with:
+          name: dependency-report
+          path: artifacts
+
+      # The tarballs, the SBOMs and the dependency report, with checksums
+      - name: Checksums
+        run: cd artifacts && sha256sum -- * > SHA256SUMS
+
+      - name: Draft release
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber

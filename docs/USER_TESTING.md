@@ -21,7 +21,7 @@ through it on `feat/rust-backend` before merging to `main`. Tick each box, and n
 
 - [ ] Push `feat/rust-backend` where its workflows run. Check that `ci.yml` passes: the MariaDB and Postgres test jobs,
       the release `cargo leptos build --split`, and CodeQL. None of these has run anywhere yet.
-- [ ] `docker.yml` builds the arm64 image (only amd64 was built locally), and the arm64 image starts.
+- [ ] `build.yml` builds the arm64 image (only amd64 was built locally), and the arm64 image starts.
 - [ ] `docker compose up -d` with your real `.env` (it now requires `SECRET_KEY`).
 
 ## 2. Upgrading a real deployment (do this on a copy of the production database first)
