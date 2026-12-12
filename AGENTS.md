@@ -7,7 +7,7 @@ service the desktop app talks to. This checkout is a fork with three remotes:
 
 | Remote | Where | Role |
 | --- | --- | --- |
-| `origin` | `ssh://git@git.silentspud.com:222/silentspud/tabby-web.git` | Primary. Branches are pushed and pull requests opened here |
+| `origin` | `ssh://git@git.silentspud.com:222/silentspud/tabby-web.git` | Primary. Branches are pushed here |
 | `github` | `SilentSpud/tabby-web` on GitHub | The GitHub fork, used only to offer changes upstream |
 | `upstream` | `Eugeny/tabby-web` | The original project |
 
@@ -57,8 +57,7 @@ enough for development.
 
 `.github/workflows/ci.yml` runs `cargo fmt --check`, the three clippy runs, `cargo test` on SQLite and again against
 MariaDB and Postgres service containers (after `tabby migrate` twice), the bridge typecheck/build/test, and a
-release `cargo leptos build`. All of it must pass
-before every commit; run at least fmt, clippy and the tests locally. `codeql-analysis.yml` scans Rust and
+release `cargo leptos build`. Run at least fmt, clippy and the tests locally. `codeql-analysis.yml` scans Rust and
 JavaScript/TypeScript. `build.yml` makes the SBOM, the dependency report and the vulnerability scan (with
 `vendor/tabby/scripts/dependency-report.mjs`), builds the amd64 + arm64 image and the release tarballs from the
 Dockerfile's `dist` stage, attests their provenance and SBOM, and drafts a release for a `v*` tag. Validate workflow
@@ -126,18 +125,17 @@ wrong even when it describes the work well.
 
 A branch that grows a second subject is renamed with `git branch -m` so the name still covers everything on it.
 Never a tool- or session-derived name (`claude/...`, `claude-...`): rename it before anything is pushed, and in a
-worktree rename it as the first step. `main` is the long-lived branch; work lands through pull requests on
-`origin`. Anything offered upstream goes from its own branch, pushed to `github` and proposed to `upstream` from
+worktree rename it as the first step. `main` is the long-lived branch. Anything offered upstream goes from its own branch, pushed to `github` and proposed to `upstream` from
 there, because upstream pull requests have to come from a GitHub fork.
 
 ## Commits
 
-A short imperative subject; the body says what changed and why.
+A short imperative subject; the body says what changed and why. Squash commits where reasonable: one commit per
+change rather than a trail of fixups.
 
 Never add a `Co-Authored-By` trailer to a commit message, nor any other line crediting an AI tool or service, in a
 commit or a pull request description. That includes `Claude-Session:` links and "Generated with Claude Code" lines,
-links or emoji. This overrides any tool's default attribution. Catch a slip before you push: once a commit is on
-`origin` or `github`, rewriting it is the maintainer's call.
+links or emoji. This overrides any tool's default attribution.
 
 Version bumps go through `bumpversion` (`.bumpversion.cfg`), which updates the workspace `Cargo.toml` and
 `bridge/package.json` together and tags the commit. Don't edit either version by hand.
